@@ -1,0 +1,153 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cloneInitialFinanceData, getContractExitProjection, getCycleNavigation, getExitPlanProjection, getFinancialPlanCycleSummaries, getFinancialPeriod, getPeriodSummary } from "../src/lib/finance/calculations";
+import { createRequestId } from "../src/lib/id";
+import { formatIdr } from "../src/lib/finance/format";
+import { postTransaction, TransactionValidationError } from "../src/lib/finance/posting";
+
+test("rupiah displays every whole-rupiah digit, including negative and zero balances", () => {
+  assert.equal(formatIdr(24571987), "Rp 24.571.987");
+  assert.equal(formatIdr(-1250001), "-Rp 1.250.001");
+  assert.equal(formatIdr(0), "Rp 0");
+});
+
+test("calendar month includes leap day", () => {
+  const result=getFinancialPeriod({cycleMode:"calendar_month",isConfigured:true},"2028-02-12");
+  assert.equal(result.startDate,"2028-02-01"); assert.equal(result.endDate,"2028-02-29");
+});
+test("weekend paydays move to Friday and next adjusted cycle boundary", () => {
+  const settings={cycleMode:"pay_cycle" as const,payday:25,isConfigured:true};
+  assert.equal(getFinancialPeriod(settings,"2026-10-26").startDate,"2026-10-23");
+  assert.equal(getFinancialPeriod(settings,"2026-10-26").endDate,"2026-11-24");
+  assert.equal(getFinancialPeriod(settings,"2026-07-26").startDate,"2026-07-24");
+});
+test("payday on the first correctly crosses a month boundary", () => {
+  for(const date of ["2026-07-31","2026-08-01","2026-08-30"]) {
+    const period=getFinancialPeriod({cycleMode:"pay_cycle",payday:1,isConfigured:true},date);
+    assert.equal(period.startDate,"2026-07-31"); assert.equal(period.endDate,"2026-08-31");
+  }
+});
+test("cycle navigator stays inside transaction history and Financial Plan horizon", () => {
+  const data=cloneInitialFinanceData();
+  data.referenceDate="2026-11-09";
+  data.settings={cycleMode:"pay_cycle",payday:25,isConfigured:true};
+  data.transactions=[{id:"old",type:"expense",amount:1,date:"2026-09-01",accountLabel:"Main",entries:[]}];
+  data.financialPlan={startCycleDate:"2026-10-23",endCycleDate:"2026-12-25",incomeCategoryId:"salary",expectedIncome:0,items:[],cycleOverrides:[]};
+  const active=getCycleNavigation(data);
+  assert.equal(active.range.startDate,"2026-10-23");
+  assert.equal(active.previousRange?.startDate,"2026-09-25");
+  assert.equal(active.nextRange?.startDate,"2026-11-25");
+  assert.equal(getCycleNavigation(data,"2020-01-01").range.startDate,"2026-08-25");
+  assert.equal(getCycleNavigation(data,"2030-01-01").range.startDate,"2026-12-25");
+});
+test("historical expense categories remain reported after category type changes", () => {
+  const data=cloneInitialFinanceData();
+  data.categories.find(category=>category.id==="food")!.type="income";
+  data.transactions=[{id:"test",type:"expense",amount:25000,date:"2026-11-09",categoryId:"food",accountLabel:"Spending",entries:[{accountId:"spending",signedAmount:-25000}]}];
+  const summary=getPeriodSummary(data,{startDate:"2026-11-01",endDate:"2026-11-30",label:"November"});
+  assert.equal(summary.expenseByCategory[0].amount,25000); assert.equal(summary.netChange,-25000);
+});
+test("net Savings transfers adjust remaining without becoming spending", () => {
+  const data=cloneInitialFinanceData();
+  data.accounts[0].financialGroup="cash_daily";
+  data.accounts.push({id:"savings",name:"Emergency Savings",type:"asset",subtype:"savings",financialGroup:"savings",openingBalance:500_000,icon:"wallet",color:"emerald"});
+  data.transactions=[
+    {id:"salary",type:"income",amount:5_000_000,date:"2026-11-09",categoryId:"salary",accountLabel:"Main",entries:[{accountId:"main",signedAmount:5_000_000}]},
+    {id:"save",type:"transfer",amount:1_000_000,date:"2026-11-10",sourceAccountId:"main",destinationAccountId:"savings",accountLabel:"Main → Emergency Savings",entries:[{accountId:"main",signedAmount:-1_000_000},{accountId:"savings",signedAmount:1_000_000}]},
+    {id:"withdraw",type:"transfer",amount:1_500_000,date:"2026-11-11",sourceAccountId:"savings",destinationAccountId:"main",accountLabel:"Emergency Savings → Main",entries:[{accountId:"savings",signedAmount:-1_500_000},{accountId:"main",signedAmount:1_500_000}]},
+  ];
+  const summary=getPeriodSummary(data,{startDate:"2026-11-01",endDate:"2026-11-30",label:"November"});
+  assert.equal(summary.spendingTotal,0);
+  assert.equal(summary.savingsAllocationTotal,-500_000);
+  assert.equal(summary.incomeTotal-summary.spendingTotal-summary.savingsAllocationTotal,5_500_000);
+});
+test("local posting rejects an asset outflow larger than its balance", () => {
+  const data=cloneInitialFinanceData();
+  data.accounts[0].openingBalance=100_000;
+  assert.throws(() => postTransaction(data,{type:"expense",amount:100_001,date:"2026-11-09",categoryId:"food",accountId:"main"}),TransactionValidationError);
+});
+test("request IDs work without requiring secure-context randomUUID", () => {
+  const values=new Set(Array.from({length:100},createRequestId));
+  assert.equal(values.size,100);
+  for(const value of values) assert.match(value,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});
+test("personal assets split liquid/non-liquid Insights and only cover Exit Plan separately", () => {
+  const data=cloneInitialFinanceData();
+  data.accounts[0].openingBalance=10_000_000;
+  data.personalAssets=[
+    {id:"motor",name:"Motor",type:"vehicle",marketValue:15_000_000,liquidationValue:11_000_000,isLiquidatable:true,status:"active"},
+    {id:"laptop",name:"Laptop",type:"gadget",marketValue:5_000_000,liquidationValue:3_000_000,isLiquidatable:false,status:"active"},
+  ];
+  data.debts=[{id:"loan",accountId:"loan-account",providerName:"Loan",type:"personal_loan",monthlyPayment:2_000_000}];
+  data.accounts.push({id:"loan-account",name:"Loan",type:"liability",subtype:"personal_loan",openingBalance:8_000_000,icon:"bank-card",color:"rose"});
+  data.exitPlan={startMonth:"2026-12",monthCount:1,lastSalaryDefault:0,accountIds:["main"],funds:[],salaryOverrides:[]};
+  const summary=getPeriodSummary(data,{startDate:"2026-11-01",endDate:"2026-11-30",label:"November"});
+  assert.equal(summary.liquidAssetTotal,25_000_000);
+  assert.equal(summary.nonLiquidAssetTotal,5_000_000);
+  assert.equal(summary.netWorth,22_000_000);
+  const projection=getExitPlanProjection(data)[0];
+  assert.equal(projection.exitCapital,2_000_000);
+  assert.equal(projection.liquidationCoverage,11_000_000);
+  assert.equal(projection.potentialPosition,13_000_000);
+});
+test("Contract Exit Plan keeps the expected saving target for future cycles and uses only Savings", () => {
+  const data=cloneInitialFinanceData();
+  data.referenceDate="2026-11-09";
+  data.settings={cycleMode:"pay_cycle",payday:25,isConfigured:true};
+  data.accounts[0].financialGroup="cash_daily";
+  data.accounts.push({id:"savings",name:"Emergency Savings",type:"asset",subtype:"savings",financialGroup:"savings",openingBalance:5_000_000,icon:"wallet",color:"emerald"});
+  data.debts=[{id:"loan",accountId:"loan-account",providerName:"Loan",type:"personal_loan",monthlyPayment:300_000}];
+  data.accounts.push({id:"loan-account",name:"Loan",type:"liability",subtype:"personal_loan",openingBalance:1_000_000,icon:"bank-card",color:"rose"});
+  data.contractExitPlan={contractEndDate:"2026-12-07",expectedSalary:8_000_000,expectedSaving:1_000_000,bpjsOpeningBalance:500_000,bpjsContribution:100_000};
+  data.debtPaymentPlans=[
+    {debtId:"loan",cycleStartDate:"2026-10-23",amount:300_000},
+    {debtId:"loan",cycleStartDate:"2026-11-25",amount:300_000},
+    {debtId:"loan",cycleStartDate:"2026-12-25",amount:300_000},
+  ];
+  const projection=getContractExitProjection(data);
+  assert.equal(projection.length,3);
+  assert.equal(projection[0].savingsBalance,5_000_000);
+  assert.equal(projection[1].savingsBalance,6_000_000);
+  assert.equal(projection[2].savingsBalance,7_000_000);
+  assert.equal(projection[0].spendingAllowance,6_700_000);
+  assert.equal(projection[2].exitBalance,15_700_000);
+});
+test("Contract Exit Plan counts a debt paid off in the current cycle once, then omits it later", () => {
+  const data=cloneInitialFinanceData();
+  data.referenceDate="2026-11-09";
+  data.settings={cycleMode:"pay_cycle",payday:25,isConfigured:true};
+  data.debts=[{id:"panic",accountId:"panic-account",providerName:"Panic Attack",type:"personal_loan"}];
+  data.accounts.push({id:"panic-account",name:"Panic Attack",type:"liability",subtype:"personal_loan",openingBalance:400_000,icon:"bank-card",color:"rose"});
+  data.transactions=[{id:"payoff",type:"transfer",amount:400_000,date:"2026-11-03",debtId:"panic",sourceAccountId:"main",destinationAccountId:"panic-account",accountLabel:"Main → Panic Attack",entries:[{accountId:"main",signedAmount:-400_000},{accountId:"panic-account",signedAmount:-400_000}]}];
+  data.contractExitPlan={contractEndDate:"2026-12-07",expectedSalary:0,expectedSaving:0,bpjsOpeningBalance:0,bpjsContribution:0};
+  const projection=getContractExitProjection(data);
+  assert.equal(projection[0].debtPayment,400_000);
+  assert.deepEqual(projection[0].debtBreakdown,[{debtId:"panic",name:"Panic Attack",payment:400_000,outstanding:0}]);
+  assert.equal(projection[1].debtBreakdown.length,0);
+});
+test("Financial Plan replaces salary and debt forecasts with actual transactions in their cycle", () => {
+  const data=cloneInitialFinanceData();
+  data.referenceDate="2026-11-09";
+  data.settings={cycleMode:"pay_cycle",payday:25,isConfigured:true};
+  data.debts=[{id:"loan",accountId:"loan-account",providerName:"Loan",type:"personal_loan"}];
+  data.accounts.push({id:"loan-account",name:"Loan",type:"liability",subtype:"personal_loan",openingBalance:1_000_000,icon:"bank-card",color:"rose"});
+  data.financialPlan={startCycleDate:"2026-10-23",endCycleDate:"2026-12-25",incomeCategoryId:"salary",expectedIncome:7_000_000,items:[{id:"rent",name:"Rent",amount:1_500_000,sortOrder:1}],cycleOverrides:[{cycleStartDate:"2026-11-25",expectedIncome:6_500_000,itemOverrides:[{itemId:"rent",amount:1_600_000}]}]};
+  data.debtPaymentPlans=[{debtId:"loan",cycleStartDate:"2026-10-23",amount:700_000},{debtId:"loan",cycleStartDate:"2026-11-25",amount:500_000}];
+  data.transactions=[{id:"salary-actual",type:"income",amount:8_000_000,date:"2026-11-01",categoryId:"salary",destinationAccountId:"main",accountLabel:"Main",entries:[{accountId:"main",signedAmount:8_000_000}]},{id:"loan-actual",type:"transfer",amount:400_000,date:"2026-11-03",debtId:"loan",sourceAccountId:"main",destinationAccountId:"loan-account",accountLabel:"Main → Loan",entries:[{accountId:"main",signedAmount:-400_000},{accountId:"loan-account",signedAmount:-400_000}]}];
+  const cycles=getFinancialPlanCycleSummaries(data);
+  assert.equal(cycles[0].income,8_000_000);
+  assert.equal(cycles[0].incomeSource,"actual");
+  assert.equal(cycles[0].debtTotal,400_000);
+  assert.equal(cycles[0].remaining,6_100_000);
+  assert.equal(cycles[1].income,6_500_000);
+  assert.equal(cycles[1].bills[0].amount,1_600_000);
+  assert.equal(cycles[1].debtTotal,500_000);
+});
+test("Contract ending before payday uses that month's final payday, not the following month", () => {
+  const data=cloneInitialFinanceData();
+  data.referenceDate="2026-08-26";
+  data.settings={cycleMode:"pay_cycle",payday:24,isConfigured:true};
+  data.contractExitPlan={contractEndDate:"2026-09-07",expectedSalary:1,expectedSaving:0,bpjsOpeningBalance:0,bpjsContribution:0};
+  const projection=getContractExitProjection(data);
+  assert.equal(projection.at(-1)?.cycleStartDate,"2026-09-24");
+});

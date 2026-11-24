@@ -1,0 +1,139 @@
+erDiagram
+    AUTH_USERS ||--|| PROFILES : has
+    AUTH_USERS ||--|| FINANCE_SETTINGS : configures
+    AUTH_USERS ||--o{ ACCOUNTS : owns
+    AUTH_USERS ||--o{ CATEGORIES : owns
+    AUTH_USERS ||--o{ DEBTS : owns
+    AUTH_USERS ||--o{ FINANCIAL_TRANSACTIONS : records
+    AUTH_USERS ||--o{ TRANSACTION_ENTRIES : owns
+    AUTH_USERS ||--o{ OPERATION_REQUESTS : retries
+    AUTH_USERS ||--o{ PERSONAL_ASSETS : owns
+    AUTH_USERS ||--|| EXIT_PLANS : saves
+    EXIT_PLANS ||--o{ EXIT_PLAN_ACCOUNTS : selects
+    EXIT_PLANS ||--o{ EXIT_PLAN_FUNDS : estimates
+    EXIT_PLANS ||--o{ EXIT_PLAN_SALARY_OVERRIDES : overrides
+    ACCOUNTS ||--o{ EXIT_PLAN_ACCOUNTS : included_live_balance
+    ACCOUNTS ||--o{ TRANSACTION_ENTRIES : receives
+    ACCOUNTS ||--o| DEBTS : liability
+    ACCOUNTS o|--o{ CATEGORIES : default_mapping
+    ACCOUNTS o|--o{ FINANCIAL_TRANSACTIONS : source_destination
+    CATEGORIES o|--o{ FINANCIAL_TRANSACTIONS : classifies
+    DEBTS o|--o{ FINANCIAL_TRANSACTIONS : relates
+    FINANCIAL_TRANSACTIONS ||--|{ TRANSACTION_ENTRIES : posts
+
+    AUTH_USERS {
+      uuid id PK
+    }
+    PROFILES {
+      uuid id PK, FK
+      text display_name
+      timestamptz seeded_at
+      integer onboarding_step
+      timestamptz onboarding_completed_at
+    }
+    FINANCE_SETTINGS {
+      uuid user_id PK, FK
+      text cycle_mode
+      integer payday
+      text time_zone
+      boolean is_configured
+    }
+    ACCOUNTS {
+      uuid id PK
+      uuid user_id FK
+      text name
+      text account_type
+      text account_subtype
+      text role
+      integer sort_order
+      numeric opening_balance
+      text icon
+      text color
+    }
+    CATEGORIES {
+      uuid id PK
+      uuid user_id FK
+      text name
+      text category_type
+      text icon
+      text color
+      boolean is_default
+      boolean is_archived
+      integer sort_order
+      uuid default_account_id FK
+      uuid default_funding_account_id FK
+      uuid default_investment_account_id FK
+    }
+    DEBTS {
+      uuid id PK
+      uuid user_id FK
+      uuid account_id FK
+      text provider_name
+      text debt_type
+      date due_date
+      numeric monthly_payment
+      date schedule_anchor
+      integer schedule_anchor_count
+    }
+    FINANCIAL_TRANSACTIONS {
+      uuid id PK
+      uuid user_id FK
+      text transaction_type
+      numeric amount
+      date transaction_date
+      text note
+      uuid category_id FK
+      uuid debt_id FK
+      text investment_activity
+      uuid source_account_id FK
+      uuid destination_account_id FK
+      timestamptz created_at
+    }
+    TRANSACTION_ENTRIES {
+      uuid id PK
+      uuid user_id FK
+      uuid transaction_id FK
+      uuid account_id FK
+      numeric signed_amount
+    }
+    OPERATION_REQUESTS {
+      uuid user_id PK, FK
+      uuid request_id PK
+      text action
+      jsonb payload
+      jsonb result
+      timestamptz created_at
+    }
+    PERSONAL_ASSETS {
+      uuid id PK
+      uuid user_id FK
+      text name
+      text asset_type
+      numeric market_value
+      numeric liquidation_value
+      boolean is_liquidatable
+      text status
+    }
+    EXIT_PLANS {
+      uuid user_id PK, FK
+      date start_month
+      integer month_count
+      numeric last_salary_default
+      timestamptz updated_at
+    }
+    EXIT_PLAN_ACCOUNTS {
+      uuid user_id PK, FK
+      uuid account_id PK, FK
+    }
+    EXIT_PLAN_FUNDS {
+      uuid id PK
+      uuid user_id FK
+      text name
+      numeric opening_balance
+      numeric monthly_contribution
+    }
+    EXIT_PLAN_SALARY_OVERRIDES {
+      uuid user_id PK, FK
+      date month PK
+      numeric amount
+    }

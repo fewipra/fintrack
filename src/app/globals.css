@@ -1,0 +1,115 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root { --background: #f7faf8; --foreground: #0f172a; }
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist);
+}
+
+* { box-sizing: border-box; }
+html { background: var(--background); }
+body { min-height: 100dvh; background: var(--background); color: var(--foreground); font-family: Arial, Helvetica, sans-serif; }
+button, input, select, textarea { font-family: inherit; }
+::selection { background: #a7f3d0; color: #064e3b; }
+
+/* The existing component library is light-first. These shared semantic overrides
+   keep every current screen readable while individual components retain the same
+   emerald hierarchy in both themes. */
+:is(html.dark, html[data-theme="dark"]) { --background: #0b1512; --foreground: #e8f3ee; color-scheme: dark; }
+:is(html.dark, html[data-theme="dark"]) body, :is(html.dark, html[data-theme="dark"]) .bg-\[\#f8faf9\] { background-color: #0b1512 !important; }
+:is(html.dark, html[data-theme="dark"]) .bg-white, :is(html.dark, html[data-theme="dark"]) .bg-white\/95, :is(html.dark, html[data-theme="dark"]) .bg-white\/70 { background-color: #13211c !important; }
+:is(html.dark, html[data-theme="dark"]) .bg-slate-50, :is(html.dark, html[data-theme="dark"]) .bg-slate-100 { background-color: #0f1b17 !important; }
+:is(html.dark, html[data-theme="dark"]) .bg-emerald-50, :is(html.dark, html[data-theme="dark"]) .bg-emerald-50\/50 { background-color: #12382b !important; }
+:is(html.dark, html[data-theme="dark"]) .bg-rose-50, :is(html.dark, html[data-theme="dark"]) .bg-rose-50\/50 { background-color: #341d25 !important; }
+:is(html.dark, html[data-theme="dark"]) .bg-amber-50 { background-color: #382a12 !important; }
+:is(html.dark, html[data-theme="dark"]) .bg-violet-50 { background-color: #251d3b !important; }
+:is(html.dark, html[data-theme="dark"]) .border-slate-100, :is(html.dark, html[data-theme="dark"]) .border-slate-200 { border-color: #294238 !important; }
+:is(html.dark, html[data-theme="dark"]) .border-emerald-100, :is(html.dark, html[data-theme="dark"]) .border-emerald-200 { border-color: #236347 !important; }
+:is(html.dark, html[data-theme="dark"]) .border-rose-100 { border-color: #64313e !important; }
+:is(html.dark, html[data-theme="dark"]) .divide-slate-100 > :not(:last-child) { border-color: #294238 !important; }
+:is(html.dark, html[data-theme="dark"]) .text-slate-950, :is(html.dark, html[data-theme="dark"]) .text-slate-900, :is(html.dark, html[data-theme="dark"]) .text-slate-800, :is(html.dark, html[data-theme="dark"]) .text-slate-700 { color: #e8f3ee !important; }
+:is(html.dark, html[data-theme="dark"]) .text-slate-600, :is(html.dark, html[data-theme="dark"]) .text-slate-500 { color: #b3c6bd !important; }
+:is(html.dark, html[data-theme="dark"]) .text-slate-400 { color: #88a095 !important; }
+:is(html.dark, html[data-theme="dark"]) .text-emerald-900, :is(html.dark, html[data-theme="dark"]) .text-emerald-800 { color: #c5f2d8 !important; }
+:is(html.dark, html[data-theme="dark"]) .text-emerald-700 { color: #6ee7b7 !important; }
+:is(html.dark, html[data-theme="dark"]) .text-rose-600, :is(html.dark, html[data-theme="dark"]) .text-rose-700 { color: #fda4af !important; }
+:is(html.dark, html[data-theme="dark"]) input, :is(html.dark, html[data-theme="dark"]) select, :is(html.dark, html[data-theme="dark"]) textarea { color: #e8f3ee; background-color: #13211c !important; border-color: #294238 !important; }
+:is(html.dark, html[data-theme="dark"]) option { background: #13211c; color: #e8f3ee; }
+:is(html.dark, html[data-theme="dark"]) .hover\:bg-slate-50:hover, :is(html.dark, html[data-theme="dark"]) .hover\:bg-slate-100:hover, :is(html.dark, html[data-theme="dark"]) .hover\:bg-white:hover { background-color: #1d3028 !important; }
+
+.welcome-glow,
+.welcome-orb,
+.welcome-wave {
+  pointer-events: none;
+  position: absolute;
+}
+
+.welcome-glow {
+  border-radius: 9999px;
+  filter: blur(12px);
+}
+
+.welcome-glow-top {
+  top: -14rem;
+  left: 50%;
+  width: 34rem;
+  height: 34rem;
+  transform: translateX(-50%);
+  background: radial-gradient(circle, rgba(4, 185, 136, 0.52), rgba(4, 185, 136, 0) 68%);
+}
+
+.welcome-glow-bottom {
+  bottom: -18rem;
+  left: 50%;
+  width: 48rem;
+  height: 35rem;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse, rgba(198, 250, 190, 0.85), rgba(29, 178, 129, 0.25) 42%, rgba(0, 63, 56, 0) 72%);
+}
+
+.welcome-orb {
+  border-radius: 9999px;
+  border: 1px solid rgba(110, 231, 183, 0.08);
+  background: rgba(16, 185, 129, 0.07);
+}
+
+.welcome-orb-one { top: 6.5rem; left: calc(50% - 15rem); width: 17rem; height: 17rem; }
+.welcome-orb-two { top: 3.5rem; left: calc(50% - 7rem); width: 19rem; height: 19rem; background: rgba(52, 211, 153, 0.08); }
+
+.welcome-landscape {
+  pointer-events: none;
+  position: absolute;
+  z-index: 0;
+  right: 0;
+  bottom: 3rem;
+  left: 0;
+  height: 14rem;
+  overflow: hidden;
+}
+
+.welcome-wave { width: 150%; height: 12rem; left: -25%; border-radius: 50% 50% 0 0; }
+.welcome-wave-back { bottom: -6.8rem; background: #168d70; transform: rotate(-10deg); opacity: 0.76; }
+.welcome-wave-mid { bottom: -8.2rem; background: #08735d; transform: rotate(9deg); opacity: 0.92; }
+.welcome-wave-front { bottom: -10rem; background: #005143; transform: rotate(-5deg); }
+
+@media (max-height: 820px) {
+  .welcome-screen { min-height: 100dvh; padding: 1.25rem 1.5rem 0.85rem; }
+  .welcome-logo { width: 4.45rem; height: 4.45rem; border-radius: 1.4rem; }
+  .welcome-logo svg { width: 2.2rem; height: 2.2rem; }
+  .welcome-hero h1 { margin-top: 0.8rem; font-size: 2.6rem; }
+  .welcome-hero p { margin-top: 0.25rem; font-size: 1rem; }
+  .welcome-features { gap: 1rem; padding-block: 0.75rem; }
+  .welcome-feature { gap: 1rem; }
+  .welcome-feature > span { width: 3.75rem; height: 3.75rem; border-radius: 1.15rem; }
+  .welcome-feature > span svg { width: 1.55rem; height: 1.55rem; }
+  .welcome-feature h2 { font-size: 1.05rem; }
+  .welcome-feature p { margin-top: 0.1rem; font-size: 0.78rem; line-height: 1.1rem; }
+  .welcome-dots { margin-bottom: 0.75rem; }
+  .welcome-cta { padding-bottom: 0; }
+  .welcome-cta > * + * { margin-top: 0.75rem; }
+  .welcome-cta > a:first-child { height: 3.5rem; font-size: 1.1rem; }
+}
