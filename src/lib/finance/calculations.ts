@@ -221,6 +221,21 @@ export function getDefaultFinancialPlanEndCycle(settings: FinanceSettings, refer
   return regularCycleStart(settings, month.slice(0, 4) + "-12");
 }
 
+function getDebtPaidInCycle(data: FinanceData, debtId: string, range: BudgetCycle) {
+  return data.transactions.reduce((paid, transaction) =>
+    transaction.type === "transfer" && transaction.debtId === debtId && isDateInRange(transaction.date, range)
+      ? paid + transaction.amount : paid, 0);
+}
+
+export function getSuggestedDebtPayment(data: FinanceData, debtId: string, date: string, outstanding: number) {
+  if (!date || !debtId || outstanding <= 0) return 0;
+  const cycle = getFinancialPeriod(data.settings, date);
+  const key = regularCycleStart(data.settings, cycle.month);
+  const plan = data.debtPaymentPlans?.find(item => item.debtId === debtId && item.cycleStartDate === key);
+  if (!plan) return 0;
+  return Math.max(0, Math.min(outstanding, plan.amount - getDebtPaidInCycle(data, debtId, cycle)));
+}
+
 export function getFinancialPlanCycleSummaries(data: FinanceData, year = Number(getFinancialPeriod(data.settings, data.referenceDate).month.slice(0, 4))): FinancialPlanCycleSummary[] {
   const plan = data.financialPlan;
   if (!plan || data.settings.cycleMode !== "pay_cycle") return [];
@@ -241,7 +256,7 @@ export function getFinancialPlanCycleSummaries(data: FinanceData, year = Number(
     });
     const debtPayments = data.debts.map((debt) => {
       const plannedAmount = debtPlans.get(`${debt.id}:${storageKey}`) ?? 0;
-      const actualAmount = data.transactions.filter((transaction) => transaction.type === "transfer" && transaction.debtId === debt.id && isDateInRange(transaction.date, range)).reduce((sum, transaction) => sum + transaction.amount, 0);
+      const actualAmount = getDebtPaidInCycle(data, debt.id, range);
       return { debt, plannedAmount, actualAmount, amount: actualAmount > 0 ? actualAmount : plannedAmount, source: actualAmount > 0 ? "actual" as const : "planned" as const };
     }).filter((item) => item.amount > 0);
     const billTotal = bills.reduce((sum, item) => sum + item.amount, 0);

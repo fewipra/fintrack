@@ -6,6 +6,8 @@ import { useMemo, useState, type FormEvent } from "react";
 
 import { AppIcon } from "@/components/app/app-icon";
 import { PageHeader } from "@/components/app/app-shell";
+import { RupiahInput } from "@/components/transactions/rupiah-input";
+import { useDebtPaymentAmount } from "@/components/debts/use-debt-payment-amount";
 import { PaymentReceipt } from "@/components/debts/payment-receipt";
 import { ContextTip } from "@/components/onboarding/product-tour";
 import { debtTypeLabel } from "@/lib/finance/catalog";
@@ -37,7 +39,7 @@ export function DebtsView() {
     {grouped.length === 0 ? <div className="mt-8 rounded-[1.7rem] border border-dashed border-emerald-200 bg-emerald-50/50 p-8 text-center"><span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-emerald-100 text-emerald-700"><WalletCards size={22} /></span><h2 className="mt-4 font-extrabold">No debt yet</h2><p className="mt-1 text-sm text-slate-500">Add your first bill or loan to start tracking its outstanding balance.</p><button onClick={() => setCreating(true)} className="mt-5 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white">Add debt</button></div> : <div className="mt-7 space-y-4">{grouped.map((group) => <DebtGroupSection key={group.type} group={group} balances={balances} onPay={setPayingDebt} onPlan={setPlanningDebt} onEdit={setEditingDebt} onDelete={setDeletingDebt} />)}</div>}
     {creating && <DebtEditor onClose={() => setCreating(false)} />}
     {editingDebt && <DebtEditor debt={editingDebt} onClose={() => setEditingDebt(null)} />}
-    {payingDebt && <DebtPaymentEditor debt={payingDebt} onClose={() => setPayingDebt(null)} />}
+    {payingDebt && <DebtPaymentEditor key={payingDebt.id} debt={payingDebt} onClose={() => setPayingDebt(null)} />}
     {planningDebt && <DebtPlanEditor debt={planningDebt} onClose={() => setPlanningDebt(null)} />}
     {deletingDebt && <DeleteDebtConfirm debt={deletingDebt} onClose={() => setDeletingDebt(null)} />}
   </div>;
@@ -148,23 +150,26 @@ function DeleteDebtConfirm({ debt, onClose }: { debt: Debt; onClose: () => void 
 }
 
 function DebtPaymentEditor({ debt, onClose }: { debt: Debt; onClose: () => void }) {
-  const { accounts, payDebt } = useFinance();
+  const { data, accounts, payDebt } = useFinance();
   const assets = accounts.filter((account) => account.type === "asset");
   const [fromAccountId, setFromAccountId] = useState(assets[0]?.id ?? "");
-  const [amount, setAmount] = useState(""); const [date, setDate] = useState(today);
+  const [date, setDate] = useState(today);
+  const outstanding = accounts.find(account => account.id === debt.accountId)?.currentBalance ?? 0;
+  const payment = useDebtPaymentAmount(data, debt.id, date, outstanding);
+  const canPay = Boolean(fromAccountId && payment.valid);
   const [note, setNote] = useState(""); const [error, setError] = useState("");
   const [result, setResult] = useState<DebtPaymentResult | null>(null);
   const [saving, setSaving] = useState(false);
   async function submit(event: FormEvent) {
-    event.preventDefault(); if (saving) return; setSaving(true); setError("");
-    try { const draft: DebtPaymentDraft = { debtId: debt.id, fromAccountId, amount: Number(amount), date, note }; setResult(await payDebt(draft)); }
+    event.preventDefault(); if (saving || result || !canPay) return; setSaving(true); setError("");
+    try { const draft: DebtPaymentDraft = { debtId: debt.id, fromAccountId, amount: payment.amount, date, note }; setResult(await payDebt(draft)); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Payment could not be saved."); }
     finally { setSaving(false); }
   }
-  return <ResponsiveDialog pending={saving} title={result ? "Debt payment" : "Pay "+debt.providerName} onClose={onClose} onSubmit={submit} footer={result ? <><span /><button type="button" onClick={onClose} className={primaryButton}>Done</button></> : <><button type="button" onClick={onClose} className={secondaryButton}>Cancel</button><button type="submit" className={primaryButton}>Pay debt</button></>}>
+  return <ResponsiveDialog pending={saving} title={result ? "Debt payment" : "Pay "+debt.providerName} onClose={onClose} onSubmit={submit} footer={result ? <><span /><button type="button" onClick={onClose} className={primaryButton}>Done</button></> : <><button type="button" onClick={onClose} className={secondaryButton}>Cancel</button><button type="submit" disabled={!canPay} className={`${primaryButton} disabled:opacity-50`}>Pay debt</button></>}>
     {result ? <PaymentReceipt result={result} /> : <>
       <Field label="From account"><select value={fromAccountId} onChange={(event) => setFromAccountId(event.target.value)}>{assets.map((account) => <option value={account.id} key={account.id}>{account.name} · {formatIdr(account.currentBalance)}</option>)}</select></Field>
-      <Field label="Amount"><input required type="number" min="1" step="1" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0" /></Field>
+      <Field label="Amount"><RupiahInput required value={payment.value} onChange={payment.setOverride} /></Field>
       <Field label="Date"><input required type="date" value={date} onChange={(event) => setDate(event.target.value)} /></Field>
       <Field label="Description (optional)"><textarea className="w-full min-w-0 resize-y rounded-xl border border-slate-200 bg-white px-3 py-3 text-base" rows={3} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Example: November loan installment" /></Field>
       {error && <p role="alert" className="text-sm font-bold text-rose-600">{error}</p>}

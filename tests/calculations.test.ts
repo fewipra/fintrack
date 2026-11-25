@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cloneInitialFinanceData, getContractExitProjection, getCycleNavigation, getExitPlanProjection, getFinancialPlanCycleSummaries, getFinancialPeriod, getPeriodSummary } from "../src/lib/finance/calculations";
+import { cloneInitialFinanceData, getContractExitProjection, getCycleNavigation, getExitPlanProjection, getFinancialPlanCycleSummaries, getFinancialPeriod, getSuggestedDebtPayment, getPeriodSummary } from "../src/lib/finance/calculations";
 import { createRequestId } from "../src/lib/id";
 import { formatIdr } from "../src/lib/finance/format";
 import { postTransaction, TransactionValidationError } from "../src/lib/finance/posting";
@@ -185,4 +185,27 @@ test("Contract ending before payday uses that month's final payday, not the foll
   data.contractExitPlan={contractEndDate:"2026-09-07",expectedSalary:1,expectedSaving:0,bpjsOpeningBalance:0,bpjsContribution:0};
   const projection=getContractExitProjection(data);
   assert.equal(projection.at(-1)?.cycleStartDate,"2026-09-24");
+});
+
+test("payment suggestion uses the unpaid cycle plan for this debt and caps it at the current balance", () => {
+  const data = cloneInitialFinanceData();
+  data.settings = { cycleMode: "pay_cycle", payday: 25, isConfigured: true, cycleStarts: { "2026-12": "2026-12-23" } };
+  data.debts = [{ id: "loan", accountId: "liability", providerName: "Loan", type: "personal_loan", monthlyPayment: 450_000 }];
+  data.debtPaymentPlans = [{ debtId: "loan", cycleStartDate: "2026-12-25", amount: 300_000 }];
+  const payment = { id: "partial", type: "transfer" as const, debtId: "loan", date: "2026-12-23", amount: 100_000, accountLabel: "Bank", entries: [] };
+  data.transactions = [payment,
+    { ...payment, id: "prior", date: "2026-12-22" },
+    { ...payment, id: "another", debtId: "card" },
+    { ...payment, id: "charge", type: "expense" },
+  ];
+  const suggested = (date: string, balance = 900_000) => getSuggestedDebtPayment(data, "loan", date, balance);
+  assert.equal(suggested("2026-12-22"), 0);
+  assert.equal(suggested("2026-12-23"), 200_000);
+  assert.equal(suggested("2027-01-24", 75_000), 75_000);
+  assert.equal(suggested("2027-01-25"), 0);
+  assert.equal(suggested(""), 0);
+  data.transactions.push({ ...payment, id: "rest", amount: 200_000 });
+  assert.equal(suggested("2026-12-23"), 0);
+  data.transactions.push({ ...payment, id: "extra" });
+  assert.equal(suggested("2026-12-23"), 0);
 });

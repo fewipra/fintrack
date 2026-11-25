@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, ChevronDown, LoaderCircle, PencilLine, ReceiptText } from "lucide-react";
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { AppIcon } from "@/components/app/app-icon";
+import { RupiahInput } from "@/components/transactions/rupiah-input";
+import { useDebtPaymentAmount } from "@/components/debts/use-debt-payment-amount";
 import { PaymentReceipt } from "@/components/debts/payment-receipt";
 import { formatIdr, getToday } from "@/lib/finance/format";
 import { TransactionValidationError } from "@/lib/finance/posting";
@@ -18,9 +20,6 @@ const types: Array<{ value: TransactionFormMode; label: string }> = [
 ];
 
 const today = getToday;
-const digitsOnly = (value: string) => value.replace(/\D/g, "");
-const formatAmountInput = (value: string) => digitsOnly(value).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-
 export function TransactionForm() {
   const params = useSearchParams();
   const editId = params.get("edit");
@@ -40,7 +39,6 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
     : requestedMode === "income" || requestedMode === "transfer" ? requestedMode : "expense";
   const [type, setType] = useState<TransactionFormMode>(initialMode);
   const [amount, setAmount] = useState(editing ? String(editing.amount) : "");
-  const amountInput = useRef<HTMLInputElement>(null);
   const [date, setDate] = useState(editing?.date ?? today);
   const [note, setNote] = useState(editing?.note ?? "");
   const [categoryId, setCategoryId] = useState(editing?.categoryId ?? "");
@@ -61,36 +59,31 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
   const expenseAccounts = accounts.filter((account) => !account.isGroup && (account.type === "asset" || ["credit_card", "paylater"].includes(account.subtype)));
   const selectedDebt = activeDebts.find((item) => item.debt.id === debtId) ?? (editing?.debtId ? { debt: data.debts.find((item) => item.id === editing.debtId)!, account: accounts.find((account) => account.id === editing.destinationAccountId) } : undefined);
 
+  // Editing replaces the old posting, so its amount is available again on the same debt.
+  const savedPayment = editing?.type === "transfer" && editing.debtId === debtId ? editing.amount : undefined;
+  const available = (selectedDebt?.account?.currentBalance ?? 0) + (savedPayment ?? 0);
+  const payment = useDebtPaymentAmount(data, type === "debt_payment" ? debtId : "", date, available, savedPayment);
+  const canPay = Boolean(selectedDebt?.debt && fromAccountId && payment.valid);
+
   const paymentDebts = selectedDebt?.debt && !activeDebts.some(item => item.debt.id === selectedDebt.debt.id) ? [...activeDebts, selectedDebt] : activeDebts;
 
   const categoryType = type === "income" ? "income" : type === "expense" ? "expense" : type === "investment" ? "investment" : null;
   const categories = useMemo(() => categoryType ? data.categories.filter((category) => category.type === categoryType && !category.isArchived) : [], [categoryType, data.categories]);
   const favoriteCategories = useMemo(() => [...categories].sort((a, b) => transactions.filter((transaction) => transaction.categoryId === b.id).length - transactions.filter((transaction) => transaction.categoryId === a.id).length), [categories, transactions]);
 
-  function handleAmountChange(value: string, cursor: number | null) {
-    const digitsBeforeCursor = digitsOnly(value.slice(0, cursor ?? value.length)).length;
-    const formatted = formatAmountInput(value);
-    setAmount(formatted);
-    requestAnimationFrame(() => {
-      const input = amountInput.current;
-      if (!input) return;
-      let position = 0;
-      let digitsSeen = 0;
-      while (position < formatted.length && digitsSeen < digitsBeforeCursor) {
-        if (/\d/.test(formatted[position])) digitsSeen += 1;
-        position += 1;
-      }
-      input.setSelectionRange(position, position);
-    });
+  function selectDebt(id: string) {
+    setDebtId(id);
+    payment.setOverride(null);
   }
 
   function switchType(next: TransactionFormMode) {
+    if (next === type) return;
     setType(next); setError(null); setCategoryId("");
     if (next === "income") setAccountId(cashAccounts[0]?.id ?? "");
     if (next === "expense") setAccountId(expenseAccounts[0]?.id ?? "");
     if (next === "transfer") { setFromAccountId(cashAccounts[0]?.id ?? ""); setToAccountId(cashAccounts[1]?.id ?? ""); }
     if (next === "investment") { setInvestmentActivity("buy"); setFromAccountId(cashAccounts[0]?.id ?? ""); setToAccountId(investmentAccounts[0]?.id ?? ""); }
-    if (next === "debt_payment") { setFromAccountId(cashAccounts[0]?.id ?? ""); setDebtId(activeDebts[0]?.debt.id ?? ""); }
+    if (next === "debt_payment") { setFromAccountId(cashAccounts[0]?.id ?? ""); selectDebt(activeDebts[0]?.debt.id ?? ""); }
   }
 
   function switchInvestmentActivity(next: InvestmentActivity) {
@@ -117,23 +110,25 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     if (saving) { event.preventDefault(); return; }
-    event.preventDefault(); setError(null);
+    event.preventDefault();
+    if (type === "debt_payment" && !canPay) return;
+    setError(null);
     try {
       setSaving(true);
       if (type === "debt_payment") {
         const debt = data.debts.find((item) => item.id === debtId);
         if (!debt) throw new TransactionValidationError("Select the debt to pay.");
         if (editId) {
-          await updateTransaction(editId, { type: "transfer", amount: Number(digitsOnly(amount)), date, note, fromAccountId, toAccountId: debt.accountId });
+          await updateTransaction(editId, { type: "transfer", amount: payment.amount, date, note, fromAccountId, toAccountId: debt.accountId });
           setSaving(false);
           router.push("/activity");
         } else {
-          setPaymentResult(await payDebt({ debtId, fromAccountId, amount: Number(digitsOnly(amount)), date, note }));
+          setPaymentResult(await payDebt({ debtId, fromAccountId, amount: payment.amount, date, note }));
           setSaving(false);
         }
         return;
       }
-      const draft: TransactionDraft = { type, amount: Number(digitsOnly(amount)), date, note, categoryId, accountId, fromAccountId, toAccountId, investmentActivity };
+      const draft: TransactionDraft = { type, amount: Number(amount), date, note, categoryId, accountId, fromAccountId, toAccountId, investmentActivity };
       if (editId) {
         await updateTransaction(editId, draft);
       } else {
@@ -154,7 +149,7 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
     }
   }
 
-  if (paymentResult) return <div className="mx-auto w-full max-w-2xl px-5 py-7 lg:px-10 lg:py-10"><PaymentReceipt result={paymentResult} action={<div className="grid grid-cols-2 gap-3"><button onClick={() => { setPaymentResult(null); setAmount(""); setDate(today()); setNote(""); }} className="h-11 rounded-xl bg-slate-100 text-sm font-extrabold text-slate-700">Pay again</button><button onClick={() => router.push("/activity")} className="h-11 rounded-xl bg-emerald-700 text-sm font-extrabold text-white">View activity</button></div>} /></div>;
+  if (paymentResult) return <div className="mx-auto w-full max-w-2xl px-5 py-7 lg:px-10 lg:py-10"><PaymentReceipt result={paymentResult} action={<div className="grid grid-cols-2 gap-3"><button onClick={() => { setPaymentResult(null); selectDebt(activeDebts.find(item => item.debt.id === debtId)?.debt.id ?? activeDebts[0]?.debt.id ?? ""); setDate(today()); setNote(""); }} className="h-11 rounded-xl bg-slate-100 text-sm font-extrabold text-slate-700">Pay again</button><button onClick={() => router.push("/activity")} className="h-11 rounded-xl bg-emerald-700 text-sm font-extrabold text-white">View activity</button></div>} /></div>;
 
   return (
     <div className="mx-auto w-full max-w-2xl px-5 py-7 lg:px-10 lg:py-10">
@@ -165,7 +160,7 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
         </div>
         <section className="rounded-[1.7rem] bg-white p-6 text-center shadow-[0_14px_35px_-28px_rgba(15,23,42,0.35)]">
           <label htmlFor="amount" className="text-xs font-bold tracking-[0.12em] text-slate-400">AMOUNT</label>
-          <div className="mt-2 flex min-w-0 items-center justify-center"><span className="mr-2 shrink-0 text-xl font-bold text-slate-400">Rp</span><input ref={amountInput} id="amount" inputMode="numeric" type="text" value={formatAmountInput(amount)} onChange={(event) => handleAmountChange(event.target.value, event.currentTarget.selectionStart)} placeholder="0" className="w-full min-w-0 max-w-52 bg-transparent text-center text-4xl font-extrabold tracking-[-0.06em] text-slate-950 outline-none placeholder:text-slate-200" /></div>
+          <div className="mt-2 flex min-w-0 items-center justify-center"><span className="mr-2 shrink-0 text-xl font-bold text-slate-400">Rp</span><RupiahInput id="amount" value={type === "debt_payment" ? payment.value : amount} onChange={type === "debt_payment" ? payment.setOverride : setAmount} className="w-full min-w-0 max-w-52 bg-transparent text-center text-4xl font-extrabold tracking-[-0.06em] text-slate-950 outline-none placeholder:text-slate-200" /></div>
         </section>
 
         {categoryType && <section className="rounded-[1.7rem] bg-white p-5 shadow-[0_14px_35px_-28px_rgba(15,23,42,0.35)]"><div className="flex items-center justify-between"><h2 className="font-extrabold tracking-[-0.03em]">Category</h2><span className="text-xs font-bold text-emerald-700">Favorites first</span></div><div className="mt-4 grid grid-cols-4 gap-2.5">{favoriteCategories.map((category) => <button type="button" key={category.id} onClick={() => chooseCategory(category.id)} className={`flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border text-[10px] font-bold transition ${categoryId === category.id ? "border-emerald-500 bg-emerald-50 text-emerald-800" : "border-slate-100 bg-slate-50 text-slate-600"}`}><AppIcon name={category.icon} color={category.color} size="sm" /><span className="line-clamp-1 max-w-full px-1">{category.name}</span></button>)}</div></section>}
@@ -176,11 +171,11 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
 
         {type === "investment" && <section className="space-y-4"><div className="rounded-2xl bg-slate-100 p-1.5"><div className="grid grid-cols-3 gap-1.5">{(["buy", "sell", "redemption"] as InvestmentActivity[]).map((item) => <button type="button" key={item} onClick={() => switchInvestmentActivity(item)} className={`h-9 rounded-xl text-xs font-bold capitalize ${investmentActivity === item ? "bg-white text-emerald-700 shadow-sm" : "text-slate-500"}`}>{item === "buy" ? "Buy" : item === "sell" ? "Sell" : "Redemption"}</button>)}</div></div><FormSelect label={investmentActivity === "buy" ? "Funding account" : "From investment"} value={fromAccountId} onChange={setFromAccountId} options={(investmentActivity === "buy" ? cashAccounts : investmentAccounts).map((account) => ({ value: account.id, label: `${account.name} · ${formatIdr(account.currentBalance)}` }))} /><FormSelect label={investmentActivity === "buy" ? "Investment account" : "Deposit account"} value={toAccountId} onChange={setToAccountId} options={(investmentActivity === "buy" ? investmentAccounts : cashAccounts).map((account) => ({ value: account.id, label: `${account.name} · ${formatIdr(account.currentBalance)}` }))} /></section>}
 
-        {type === "debt_payment" && <section className="space-y-4">{activeDebts.length || selectedDebt?.debt ? <><FormSelect label="Debt to pay" value={debtId} onChange={setDebtId} options={paymentDebts.map((item) => ({ value: item.debt.id, label: `${item.debt.providerName} · ${formatIdr(item.account?.currentBalance ?? 0)}` }))} /><FormSelect label="From account" value={fromAccountId} onChange={setFromAccountId} options={cashAccounts.map((account) => ({ value: account.id, label: `${account.name} · ${formatIdr(account.currentBalance)}` }))} /><p className="rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">The source account and debt balance decrease together. This payment is not counted as an expense.</p></> : <div className="rounded-[1.7rem] bg-white p-6 text-center"><p className="font-extrabold">No active debt.</p><p className="mt-1 text-sm text-slate-500">Add a debt before recording a payment.</p><Link href="/debts" className="mt-4 inline-flex rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white">Open Debt</Link></div>}</section>}
+        {type === "debt_payment" && <section className="space-y-4">{activeDebts.length || selectedDebt?.debt ? <><FormSelect label="Debt to pay" value={debtId} onChange={selectDebt} options={paymentDebts.map((item) => ({ value: item.debt.id, label: `${item.debt.providerName} · ${formatIdr(item.account?.currentBalance ?? 0)}` }))} /><FormSelect label="From account" value={fromAccountId} onChange={setFromAccountId} options={cashAccounts.map((account) => ({ value: account.id, label: `${account.name} · ${formatIdr(account.currentBalance)}` }))} /><p className="rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">The source account and debt balance decrease together. This payment is not counted as an expense.</p></> : <div className="rounded-[1.7rem] bg-white p-6 text-center"><p className="font-extrabold">No active debt.</p><p className="mt-1 text-sm text-slate-500">Add a debt before recording a payment.</p><Link href="/debts" className="mt-4 inline-flex rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white">Open Debt</Link></div>}</section>}
 
         <section className="space-y-4 rounded-[1.7rem] bg-white p-5 shadow-[0_14px_35px_-28px_rgba(15,23,42,0.35)]"><label className="block text-sm font-extrabold">Date<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="mt-2 h-12 w-full rounded-2xl border border-slate-200 px-3 text-sm font-medium outline-none focus:border-emerald-500" /></label><label className="block text-sm font-extrabold">Description <span className="font-medium text-slate-400">(optional)</span><textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder={type === "expense" ? "Example: Nasi goreng + iced tea, lunch at Warung Bu Sari" : type === "income" ? "Example: November salary or freelance project payment" : type === "debt_payment" ? "Example: November loan installment" : type === "investment" ? "Example: Monthly mutual fund purchase" : "Example: Weekly spending allowance"} rows={3} className="mt-2 w-full resize-y rounded-2xl border border-slate-200 px-3 py-3 text-base font-medium outline-none placeholder:text-slate-400 focus:border-emerald-500" /><span className="mt-2 block text-xs font-normal leading-5 text-slate-500">Describe what you bought or what this transaction was for. This appears in your transaction history.</span></label></section>
         {error && <p role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{error}</p>}
-        <button type="submit" disabled={saving || (type === "debt_payment" && !selectedDebt?.debt)} className="inline-flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 text-base font-extrabold text-white shadow-[0_14px_24px_-14px_rgba(4,120,87,0.85)] transition hover:bg-emerald-800 disabled:opacity-70">{saving ? <LoaderCircle className="animate-spin" size={20} /> : <>{editing ? "Save changes" : type === "debt_payment" ? "Pay Debt" : "Add transaction"}<ArrowRight size={19} /></>}</button>
+        <button type="submit" disabled={saving || (type === "debt_payment" && !canPay)} className="inline-flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 text-base font-extrabold text-white shadow-[0_14px_24px_-14px_rgba(4,120,87,0.85)] transition hover:bg-emerald-800 disabled:opacity-70">{saving ? <LoaderCircle className="animate-spin" size={20} /> : <>{editing ? "Save changes" : type === "debt_payment" ? "Pay Debt" : "Add transaction"}<ArrowRight size={19} /></>}</button>
       </form>
     </div>
   );
