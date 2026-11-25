@@ -10,7 +10,7 @@ import { PaymentReceipt } from "@/components/debts/payment-receipt";
 import { ContextTip } from "@/components/onboarding/product-tour";
 import { debtTypeLabel } from "@/lib/finance/catalog";
 import { formatIdr, formatShortDate, getToday } from "@/lib/finance/format";
-import { getAccountBalances, getDebtGroupSummaries } from "@/lib/finance/calculations";
+import { getAccountBalances, getDebtGroupSummaries, getCycleForMonth, getFinancialPeriod, regularCycleStart, shiftCycleMonth, planStartMonth } from "@/lib/finance/calculations";
 import { ResponsiveDialog, SettingsField as Field, primaryButton, secondaryButton, dangerButton } from "@/components/settings/settings-ui";
 import { useFinance } from "@/lib/finance/store";
 import type { AccountWithBalance, CreateDebtDraft, Debt, DebtGroupSummary, DebtPaymentDraft, DebtPaymentResult, DebtType } from "@/lib/finance/types";
@@ -67,34 +67,38 @@ function DebtRow({ debt, balance, onPay, onPlan, onEdit, onDelete }: { debt: Deb
 }
 
 function DebtPlanEditor({ debt, onClose }: { debt: Debt; onClose: () => void }) {
-  const { data, accounts, financialPlanCycles, saveDebtPaymentPlan } = useFinance();
+  const { data, accounts, saveDebtPaymentPlan } = useFinance();
   const balance = Math.max(0, accounts.find((account) => account.id === debt.accountId)?.currentBalance ?? 0);
-  const cycles = financialPlanCycles.filter((item) => item.range.endDate >= (data.referenceDate ?? "")).map((item) => ({ cycleStartDate: item.range.startDate, label: item.range.label }));
+  const activeMonth = getFinancialPeriod(data.settings, data.referenceDate).month;
+  const planMonth = data.financialPlan ? planStartMonth(data.settings, data.financialPlan.startCycleDate) : activeMonth;
+  const firstMonth = activeMonth > planMonth ? activeMonth : planMonth;
   const [index, setIndex] = useState(0);
-  const firstPlan = data.debtPaymentPlans?.find((item) => item.debtId === debt.id && item.cycleStartDate === cycles[0]?.cycleStartDate);
+  const month = shiftCycleMonth(firstMonth, index);
+  const cycle = getCycleForMonth(data.settings, month);
+  const storageKey = regularCycleStart(data.settings, month);
+  const firstPlan = data.debtPaymentPlans?.find((item) => item.debtId === debt.id && item.cycleStartDate === regularCycleStart(data.settings,firstMonth));
   const [amount, setAmount] = useState(String(firstPlan?.amount ?? debt.monthlyPayment ?? ""));
   const [remaining, setRemaining] = useState(balance);
   const [saving, setSaving] = useState(false); const [error, setError] = useState("");
-  const cycle = cycles[index];
   if (!data.financialPlan) return <ResponsiveDialog title="Payment plan" onClose={onClose} footer={<button type="button" onClick={onClose} className={`${primaryButton} col-span-2`}>Done</button>}><p className="text-sm leading-6 text-slate-600">Set up Financial Plan first. Its pay-cycle timeline is shared by Debt and Contract Exit Plan.</p><Link href="/financial-plan" className="mt-3 inline-flex min-h-11 items-center text-sm font-extrabold text-emerald-700 underline">Set up Financial Plan</Link></ResponsiveDialog>;
-  if (!cycle) return <ResponsiveDialog title={`Plan ${debt.providerName}`} onClose={onClose} footer={<button type="button" onClick={onClose} className={`${primaryButton} col-span-2`}>Done</button>}><p className="text-sm leading-6 text-slate-600">There are no future pay cycles in your Financial Plan. Extend its end cycle to plan more payments.</p></ResponsiveDialog>;
+  if (data.settings.cycleMode !== "pay_cycle") return <ResponsiveDialog title={`Plan ${debt.providerName}`} onClose={onClose} footer={<button type="button" onClick={onClose} className={`${primaryButton} col-span-2`}>Done</button>}><p className="text-sm leading-6 text-slate-600">Financial Plan follows your pay date so it can create a forecast for every upcoming salary cycle.</p></ResponsiveDialog>;
   async function submit(event: FormEvent) {
     event.preventDefault(); const planned = Number(amount || 0);
     if (!Number.isInteger(planned) || planned < 0) { setError("Enter a whole-rupiah payment amount."); return; }
     if (planned > remaining) { setError("This payment cannot exceed the remaining debt."); return; }
     setSaving(true); setError("");
     try {
-      await saveDebtPaymentPlan({ debtId: debt.id, cycleStartDate: cycle.cycleStartDate, amount: planned });
+      await saveDebtPaymentPlan({ debtId: debt.id, cycleStartDate: storageKey, amount: planned });
       const nextRemaining = remaining - planned;
-      if (nextRemaining === 0 || index === cycles.length - 1) { onClose(); return; }
+      if (nextRemaining === 0) { onClose(); return; }
       const nextIndex = index + 1;
-      const existing = data.debtPaymentPlans?.find((item) => item.debtId === debt.id && item.cycleStartDate === cycles[nextIndex]?.cycleStartDate);
+      const existing = data.debtPaymentPlans?.find((item) => item.debtId === debt.id && item.cycleStartDate === regularCycleStart(data.settings, shiftCycleMonth(month, 1)));
       setRemaining(nextRemaining); setIndex(nextIndex); setAmount(String(Math.min(existing?.amount ?? debt.monthlyPayment ?? 0, nextRemaining)));
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save payment plan."); }
     finally { setSaving(false); }
   }
-  const isLast = index === cycles.length - 1;
-  return <ResponsiveDialog pending={saving} title={`Plan ${debt.providerName}`} onClose={onClose} onSubmit={submit} footer={<><button type="button" onClick={onClose} className={secondaryButton}>Cancel</button><button type="submit" className={primaryButton}>{isLast ? "Save plan" : "Save & next"}</button></>}><div className="rounded-2xl bg-emerald-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-emerald-800">Cycle {index + 1} of {cycles.length}</p><p className="mt-1 font-extrabold text-emerald-950">{cycle.label}</p><p className="mt-2 text-sm text-emerald-800">Remaining before this payment: <strong>{formatIdr(remaining)}</strong></p></div><p className="text-sm leading-6 text-slate-500">Enter the expected payment for this cycle. FinTrack continues one cycle at a time and stops as soon as the debt reaches Rp0. A real payment replaces this estimate for its own cycle.</p><Field label="Expected debt payment"><input required type="number" min="0" max={remaining} step="1" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0" /></Field>{error && <p role="alert" className="text-sm font-bold text-rose-600">{error}</p>}</ResponsiveDialog>;
+  const isLast = Number(amount) === remaining;
+  return <ResponsiveDialog pending={saving} title={`Plan ${debt.providerName}`} onClose={onClose} onSubmit={submit} footer={<><button type="button" onClick={onClose} className={secondaryButton}>Cancel</button><button type="submit" className={primaryButton}>{isLast ? "Save plan" : "Save & next"}</button></>}><div className="rounded-2xl bg-emerald-50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-emerald-800">Cycle {index + 1}</p><p className="mt-1 font-extrabold text-emerald-950">{cycle.label}</p><p className="mt-2 text-sm text-emerald-800">Remaining before this payment: <strong>{formatIdr(remaining)}</strong></p></div><p className="text-sm leading-6 text-slate-500">Enter the expected payment for this cycle. FinTrack continues one cycle at a time and stops as soon as the debt reaches Rp0. A real payment replaces this estimate for its own cycle.</p><Field label="Expected debt payment"><input required type="number" min="0" max={remaining} step="1" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0" /></Field>{error && <p role="alert" className="text-sm font-bold text-rose-600">{error}</p>}</ResponsiveDialog>;
 }
 
 function DebtEditor({ debt, onClose }: { debt?: Debt; onClose: () => void }) {

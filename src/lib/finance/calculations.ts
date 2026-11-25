@@ -3,7 +3,7 @@ import type { AccountWithBalance, BudgetCycle, BudgetSummary, ContractExitProjec
 const DAY_MS = 86_400_000;
 
 function toUtcDate(value: string) { return new Date(`${value}T00:00:00Z`); }
-function toDateKey(value: Date) { return value.toISOString().slice(0, 10); }
+function toDateKey(value: Date) { return value.toISOString().split("T")[0]; }
 
 export function getSalaryCycle(referenceDate: string): BudgetCycle {
   const reference = toUtcDate(referenceDate);
@@ -31,66 +31,67 @@ export function formatCycleLabel(cycle: BudgetCycle) {
   return `${format.format(toUtcDate(cycle.startDate))} – ${format.format(toUtcDate(cycle.endDate))}`;
 }
 
-function monthEnd(year: number, month: number) { return new Date(Date.UTC(year, month + 1, 0)); }
 
 const DEFAULT_REFERENCE_DATE = "1970-01-01";
 
-export function getFinancialPeriod(settings: FinanceSettings, referenceDate = DEFAULT_REFERENCE_DATE): PeriodRange {
-  const reference = toUtcDate(referenceDate);
-  if (settings.cycleMode === "calendar_month") {
-    const start = new Date(Date.UTC(reference.getUTCFullYear(), reference.getUTCMonth(), 1));
-    const end = monthEnd(reference.getUTCFullYear(), reference.getUTCMonth());
-    const format = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-    return { startDate: toDateKey(start), endDate: toDateKey(end), label: `${format.format(start)} – ${format.format(end)}` };
-  }
-  const payday = Math.min(Math.max(settings.payday ?? 25, 1), 28);
-  const getStart = (year: number, month: number) => {
-    const date = new Date(Date.UTC(year, month, payday));
+/** Nominal month is the identity even when an early payday falls in the preceding month. */
+export function shiftCycleMonth(month: string, offset: number) {
+  const date = toUtcDate(month + "-01");
+  date.setUTCMonth(date.getUTCMonth() + offset);
+  return toDateKey(date).slice(0, -3);
+}
+
+export function regularCycleStart(settings: FinanceSettings, month: string) {
+  const date = toUtcDate(month + "-01");
+  if (settings.cycleMode === "pay_cycle") {
+    date.setUTCDate(Math.min(28, Math.max(1, settings.payday ?? 25)));
     const weekday = date.getUTCDay();
-    if (weekday === 6) date.setUTCDate(date.getUTCDate() - 1);
-    if (weekday === 0) date.setUTCDate(date.getUTCDate() - 2);
-    return date;
-  };
-  // Weekend adjustment for payday 1 can move the start to the preceding month.
-  const candidates = [-1, 0, 1].map(offset => {
-    const nominal = new Date(Date.UTC(reference.getUTCFullYear(), reference.getUTCMonth() + offset, 1));
-    return { nominal, start: getStart(nominal.getUTCFullYear(), nominal.getUTCMonth()) };
-  }).filter(candidate => candidate.start <= reference).sort((a,b) => b.start.getTime()-a.start.getTime());
-  const { start, nominal } = candidates[0];
-  const nextStart = getStart(nominal.getUTCFullYear(), nominal.getUTCMonth() + 1);
-  const end = new Date(nextStart); end.setUTCDate(end.getUTCDate() - 1);
-  return { startDate: toDateKey(start), endDate: toDateKey(end), label: formatCycleLabel({ startDate: toDateKey(start), endDate: toDateKey(end) }) };
+    if (weekday === 6 || weekday === 0) date.setUTCDate(date.getUTCDate() - (weekday === 6 ? 1 : 2));
+  }
+  return toDateKey(date);
+}
+
+function effectiveStart(settings: FinanceSettings, month: string) {
+  return (settings.cycleMode === "pay_cycle" && settings.cycleStarts?.[month]) || regularCycleStart(settings, month);
+}
+
+export function offsetDate(value: string, days: number) {
+  const date = toUtcDate(value);
+  date.setUTCDate(date.getUTCDate() + days);
+  return toDateKey(date);
+}
+
+export function getCycleForMonth(settings: FinanceSettings, month: string) {
+  const startDate = effectiveStart(settings, month);
+  const endDate = offsetDate(effectiveStart(settings, shiftCycleMonth(month, 1)), -1);
+  const format = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  return { month, startDate, endDate, label: format.format(toUtcDate(startDate)) + " – " + format.format(toUtcDate(endDate)) };
+}
+
+export function getFinancialPeriod(settings: FinanceSettings, referenceDate = DEFAULT_REFERENCE_DATE) {
+  let month = referenceDate.slice(0, 7);
+  if (effectiveStart(settings, month) > referenceDate) month = shiftCycleMonth(month, -1);
+  while (month < "9999-12" && effectiveStart(settings, shiftCycleMonth(month, 1)) <= referenceDate) month = shiftCycleMonth(month, 1);
+  return getCycleForMonth(settings, month);
 }
 
 export function getAdjacentFinancialPeriod(settings: FinanceSettings, range: PeriodRange, direction: -1 | 1) {
-  const pivot = toUtcDate(direction === 1 ? range.endDate : range.startDate);
-  pivot.setUTCDate(pivot.getUTCDate() + direction);
-  return getFinancialPeriod(settings, toDateKey(pivot));
+  const pivot = direction === 1 ? range.endDate : range.startDate;
+  return getFinancialPeriod(settings, offsetDate(pivot, direction));
 }
 
-export type CycleNavigation = {
-  activeRange: PeriodRange;
-  range: PeriodRange;
-  previousRange?: PeriodRange;
-  nextRange?: PeriodRange;
-};
-
-/** Resolves a safe, bounded reporting period for the Dashboard and Activity URL. */
-export function getCycleNavigation(data: FinanceData, requestedCycleStart?: string | null): CycleNavigation {
+export function getCycleNavigation(data: FinanceData, selected?: string | null) {
   const activeRange = getFinancialPeriod(data.settings, data.referenceDate);
-  const isDateKey = Boolean(requestedCycleStart && /^\d{4}-\d{2}-\d{2}$/.test(requestedCycleStart) && !Number.isNaN(Date.parse(`${requestedCycleStart}T00:00:00Z`)));
-  const firstActivity = data.transactions.map((transaction) => transaction.date).sort()[0];
-  const lowerReference = [firstActivity, data.financialPlan?.startCycleDate, activeRange.startDate].filter(Boolean).sort()[0] ?? activeRange.startDate;
-  const lowerRange = getFinancialPeriod(data.settings, lowerReference);
-  const planEndRange = data.financialPlan ? getFinancialPeriod(data.settings, data.financialPlan.endCycleDate) : undefined;
-  const defaultUpperRange = getAdjacentFinancialPeriod(data.settings, activeRange, 1);
-  const upperRange = planEndRange && planEndRange.startDate >= activeRange.startDate ? planEndRange : defaultUpperRange;
-  let range = isDateKey ? getFinancialPeriod(data.settings, requestedCycleStart!) : activeRange;
-  if (range.startDate < lowerRange.startDate) range = lowerRange;
-  if (range.startDate > upperRange.startDate) range = upperRange;
-  const previousRange = range.startDate > lowerRange.startDate ? getAdjacentFinancialPeriod(data.settings, range, -1) : undefined;
-  const nextRange = range.startDate < upperRange.startDate ? getAdjacentFinancialPeriod(data.settings, range, 1) : undefined;
-  return { activeRange, range, previousRange, nextRange };
+  let range = activeRange;
+  if (selected && /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(selected)) {
+    range = getCycleForMonth(data.settings, selected);
+  } else if (selected && /^\d{4}-\d{2}-\d{2}$/.test(selected) && Number.isFinite(toUtcDate(selected).getTime()) && toDateKey(toUtcDate(selected)) === selected) {
+    range = getFinancialPeriod(data.settings, selected);
+  }
+  return { activeRange, range,
+    previousRange: getCycleForMonth(data.settings, shiftCycleMonth(range.month, -1)),
+    nextRange: getCycleForMonth(data.settings, shiftCycleMonth(range.month, 1)),
+  };
 }
 
 export function isDateInRange(date: string, range: PeriodRange | BudgetCycle) { return date >= range.startDate && date <= range.endDate; }
@@ -210,46 +211,27 @@ export function getExitPlanProjection(data: FinanceData): ExitPlanProjectionMont
   return projection;
 }
 
-function cycleStartForMonth(year: number, month: number, payday: number) {
-  const start = new Date(Date.UTC(year, month, payday));
-  if (start.getUTCDay() === 6) start.setUTCDate(start.getUTCDate() - 1);
-  if (start.getUTCDay() === 0) start.setUTCDate(start.getUTCDate() - 2);
-  return start;
-}
-
-function cycleFromStart(start: Date, payday: number): PeriodRange {
-  const next = cycleStartForMonth(start.getUTCFullYear(), start.getUTCMonth() + 1, payday);
-  const end = new Date(next); end.setUTCDate(end.getUTCDate() - 1);
-  return { startDate: toDateKey(start), endDate: toDateKey(end), label: formatCycleLabel({ startDate: toDateKey(start), endDate: toDateKey(end) }) };
+// Existing plan and debt records use the usual weekend-adjusted payday as their storage key.
+export function planStartMonth(settings: FinanceSettings, startDate: string) {
+  return getFinancialPeriod({ ...settings, cycleStarts: undefined }, startDate).month;
 }
 
 export function getDefaultFinancialPlanEndCycle(settings: FinanceSettings, referenceDate: string) {
-  if (settings.cycleMode !== "pay_cycle") return "";
-  const payday = Math.min(Math.max(settings.payday ?? 25, 1), 28);
-  const deadline = new Date(Date.UTC(toUtcDate(referenceDate).getUTCFullYear(), 11, 31));
-  let current = toUtcDate(getFinancialPeriod(settings, referenceDate).startDate);
-  while (true) {
-    const next = cycleStartForMonth(current.getUTCFullYear(), current.getUTCMonth() + 1, payday);
-    if (next > deadline) return toDateKey(current);
-    current = next;
-  }
+  const month = getFinancialPeriod(settings, referenceDate).month;
+  return regularCycleStart(settings, month.slice(0, 4) + "-12");
 }
 
-export function getFinancialPlanCycleSummaries(data: FinanceData): FinancialPlanCycleSummary[] {
+export function getFinancialPlanCycleSummaries(data: FinanceData, year = Number(getFinancialPeriod(data.settings, data.referenceDate).month.slice(0, 4))): FinancialPlanCycleSummary[] {
   const plan = data.financialPlan;
   if (!plan || data.settings.cycleMode !== "pay_cycle") return [];
-  const payday = Math.min(Math.max(data.settings.payday ?? 25, 1), 28);
+  const firstMonth = planStartMonth(data.settings, plan.startCycleDate);
   const overrides = new Map(plan.cycleOverrides.map((item) => [item.cycleStartDate, item]));
   const debtPlans = new Map((data.debtPaymentPlans ?? []).map((item) => [`${item.debtId}:${item.cycleStartDate}`, item.amount]));
-  const ranges: PeriodRange[] = [];
-  let start = toUtcDate(plan.startCycleDate);
-  const end = toUtcDate(plan.endCycleDate);
-  while (start <= end) {
-    ranges.push(cycleFromStart(start, payday));
-    start = cycleStartForMonth(start.getUTCFullYear(), start.getUTCMonth() + 1, payday);
-  }
-  return ranges.map((range) => {
-    const override = overrides.get(range.startDate);
+  const months = Array.from({ length: 12 }, (_, i) => String(year).padStart(4, "0") + "-" + String(i + 1).padStart(2, "0"));
+  return months.filter(month => month >= firstMonth).map(month => {
+    const range = getCycleForMonth(data.settings, month);
+    const storageKey = regularCycleStart(data.settings, month);
+    const override = overrides.get(storageKey);
     const expectedIncome = override?.expectedIncome ?? plan.expectedIncome;
     const actualIncome = data.transactions.filter((transaction) => transaction.type === "income" && transaction.categoryId === plan.incomeCategoryId && isDateInRange(transaction.date, range)).reduce((sum, transaction) => sum + transaction.amount, 0);
     const itemOverrides = new Map((override?.itemOverrides ?? []).map((item) => [item.itemId, item]));
@@ -258,14 +240,14 @@ export function getFinancialPlanCycleSummaries(data: FinanceData): FinancialPlan
       return { item, amount: itemOverride?.isExcluded ? 0 : itemOverride?.amount ?? item.amount, isOverridden: Boolean(itemOverride) };
     });
     const debtPayments = data.debts.map((debt) => {
-      const plannedAmount = debtPlans.get(`${debt.id}:${range.startDate}`) ?? 0;
+      const plannedAmount = debtPlans.get(`${debt.id}:${storageKey}`) ?? 0;
       const actualAmount = data.transactions.filter((transaction) => transaction.type === "transfer" && transaction.debtId === debt.id && isDateInRange(transaction.date, range)).reduce((sum, transaction) => sum + transaction.amount, 0);
       return { debt, plannedAmount, actualAmount, amount: actualAmount > 0 ? actualAmount : plannedAmount, source: actualAmount > 0 ? "actual" as const : "planned" as const };
     }).filter((item) => item.amount > 0);
     const billTotal = bills.reduce((sum, item) => sum + item.amount, 0);
     const debtTotal = debtPayments.reduce((sum, item) => sum + item.amount, 0);
     const income = actualIncome > 0 ? actualIncome : expectedIncome;
-    return { range, expectedIncome, actualIncome, income, incomeSource: actualIncome > 0 ? "actual" : "expected", bills, billTotal, debtPayments, debtTotal, outgoingTotal: billTotal + debtTotal, remaining: income - billTotal - debtTotal };
+    return { storageKey, range, expectedIncome, actualIncome, income, incomeSource: actualIncome > 0 ? "actual" : "expected", bills, billTotal, debtPayments, debtTotal, outgoingTotal: billTotal + debtTotal, remaining: income - billTotal - debtTotal };
   });
 }
 
@@ -277,21 +259,13 @@ export function getFinancialPlanCycleSummaries(data: FinanceData): FinancialPlan
 export function getContractExitProjection(data: FinanceData): ContractExitProjectionCycle[] {
   const plan = data.contractExitPlan;
   if (!plan || data.settings.cycleMode !== "pay_cycle") return [];
-  const payday = Math.min(Math.max(data.settings.payday ?? 25, 1), 28);
-  const reference = data.referenceDate ?? toDateKey(new Date());
-  const active = getFinancialPeriod(data.settings, reference);
-  const activeStart = toUtcDate(active.startDate);
-  const contractDate = toUtcDate(plan.contractEndDate);
-  const starts: Date[] = [];
-  // A contract ending before this month's payday receives that month's final
-  // salary. Example: contract ends 7 Sep, payday 24 Sep => final scenario 24 Sep.
-  // Only an end date after the adjusted payday moves the final salary to next month.
-  let finalStart = cycleStartForMonth(contractDate.getUTCFullYear(), contractDate.getUTCMonth(), payday);
-  if (finalStart < contractDate) finalStart = cycleStartForMonth(contractDate.getUTCFullYear(), contractDate.getUTCMonth() + 1, payday);
-  let start = activeStart <= finalStart ? new Date(activeStart) : new Date(finalStart);
-  while (start <= finalStart) {
-    starts.push(new Date(start));
-    start = cycleStartForMonth(start.getUTCFullYear(), start.getUTCMonth() + 1, payday);
+  const active = getFinancialPeriod(data.settings, data.referenceDate ?? toDateKey(new Date()));
+  const contractCycle = getFinancialPeriod(data.settings, plan.contractEndDate);
+  const lastMonth = contractCycle.startDate === plan.contractEndDate ? contractCycle.month : shiftCycleMonth(contractCycle.month, 1);
+  const months: string[] = [];
+  for (let month = active.month < lastMonth ? active.month : lastMonth; month <= lastMonth; month = shiftCycleMonth(month, 1)) {
+    months.push(month);
+    if (month === lastMonth) break;
   }
   const balances = getAccountBalances(data);
   const savingsNow = balances.filter((account) => account.type === "asset" && !account.isGroup && account.financialGroup === "savings").reduce((sum, account) => sum + account.currentBalance, 0);
@@ -300,8 +274,9 @@ export function getContractExitProjection(data: FinanceData): ContractExitProjec
   const salaryCategoryIds = new Set(data.categories.filter((category) => category.type === "income" && category.name.trim().toLocaleLowerCase() === "salary").map((category) => category.id));
   let savingsBalance = savingsNow;
   let bpjsBalance = plan.bpjsOpeningBalance;
-  return starts.map((cycleStart, index) => {
-    const range = cycleFromStart(cycleStart, payday);
+  return months.map((month, index) => {
+    const range = getCycleForMonth(data.settings, month);
+    const storageKey = regularCycleStart(data.settings, month);
     const actualSalary = data.transactions.filter((transaction) => transaction.type === "income" && salaryCategoryIds.has(transaction.categoryId ?? "") && isDateInRange(transaction.date, range)).reduce((sum, transaction) => sum + transaction.amount, 0);
     const actualDebtPayment = data.transactions.filter((transaction) => transaction.type === "transfer" && Boolean(transaction.debtId) && isDateInRange(transaction.date, range));
     let debtPayment = 0;
@@ -311,7 +286,7 @@ export function getContractExitProjection(data: FinanceData): ContractExitProjec
       const paid = actualDebtPayment.filter((transaction) => transaction.debtId === debt.id).reduce((sum, transaction) => sum + transaction.amount, 0);
       // Exit Plan only uses the explicit cycle-by-cycle payment plan. The
       // optional monthly payment on Debt is a reminder, not a projection rule.
-      const planned = debtPlans.get(`${debt.id}:${range.startDate}`) ?? 0;
+      const planned = debtPlans.get(`${debt.id}:${storageKey}`) ?? 0;
       // The account balance is already live, including real payments that were
       // posted during this cycle. Count those payments in the cycle, but do not
       // subtract them from the balance a second time. This also keeps a debt

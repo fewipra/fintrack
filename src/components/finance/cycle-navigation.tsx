@@ -1,12 +1,15 @@
 "use client";
 
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, PencilLine } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 
-import { getCycleNavigation } from "@/lib/finance/calculations";
+import { getCycleNavigation, getCycleForMonth, regularCycleStart, offsetDate } from "@/lib/finance/calculations";
 import { useFinance } from "@/lib/finance/store";
-import type { PeriodRange } from "@/lib/finance/types";
+import { ResponsiveDialog, SettingsField, primaryButton, secondaryButton } from "@/components/settings/settings-ui";
+import { usePreferences } from "@/lib/preferences";
+
+type Cycle = ReturnType<typeof getCycleForMonth>;
 
 export function useCycleNavigation() {
   const { data } = useFinance();
@@ -14,15 +17,61 @@ export function useCycleNavigation() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const navigation = useMemo(() => getCycleNavigation(data, searchParams.get("cycle")), [data, searchParams]);
-  const hrefFor = useCallback((targetPath: string, range = navigation.range) => `${targetPath}?cycle=${encodeURIComponent(range.startDate)}`, [navigation.range]);
-  const goTo = useCallback((range: PeriodRange) => router.push(hrefFor(pathname, range), { scroll: false }), [hrefFor, pathname, router]);
+  const hrefFor = useCallback((targetPath: string, range = navigation.range) => `${targetPath}?cycle=${encodeURIComponent(range.month)}`, [navigation.range]);
+  const goTo = useCallback((range: Cycle) => router.push(hrefFor(pathname, range), { scroll: false }), [hrefFor, pathname, router]);
   return { ...navigation, goTo, hrefFor };
 }
 
-export function CycleNavigator({ label, previousRange, nextRange, onSelect }: { label: string; previousRange?: PeriodRange; nextRange?: PeriodRange; onSelect: (range: PeriodRange) => void }) {
-  return <div className="mt-2 inline-flex max-w-full items-center rounded-xl border border-slate-100 bg-white p-0.5 shadow-[0_8px_20px_-16px_rgba(15,23,42,0.45)]">
-    <button type="button" disabled={!previousRange} onClick={() => previousRange && onSelect(previousRange)} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-500 transition hover:bg-slate-50 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-30" aria-label="Previous cycle"><ChevronLeft size={17} /></button>
-    <span className="min-w-0 px-1.5 text-center text-xs font-bold text-slate-500 sm:px-3">{label}</span>
-    <button type="button" disabled={!nextRange} onClick={() => nextRange && onSelect(nextRange)} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-500 transition hover:bg-slate-50 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-30" aria-label="Next cycle"><ChevronRight size={17} /></button>
-  </div>;
+export function CycleNavigator({ range, previousRange, nextRange, onSelect }: { range: Cycle; previousRange: Cycle; nextRange: Cycle; onSelect: (range: Cycle) => void }) {
+  const { data } = useFinance();
+  const { locale } = usePreferences();
+  const id = locale === "id";
+  const [editing, setEditing] = useState(false);
+  const label = rangeLabel(range.startDate, range.endDate, locale);
+  return <>
+    <div className="mt-2 inline-flex max-w-full items-center rounded-xl border border-slate-100 bg-white">
+      <button type="button" disabled={range.month <= "0001-01"} onClick={() => onSelect(previousRange)} className="grid size-11 shrink-0 place-items-center rounded-xl hover:bg-slate-50" aria-label={id ? "Siklus sebelumnya" : "Previous cycle"}><ChevronLeft size={17} /></button>
+      {data.settings.cycleMode === "pay_cycle"
+        ? <button type="button" aria-label={(id ? "Sesuaikan awal siklus ini" : "Adjust this cycle start") + " · " + label} onClick={() => setEditing(true)} className="inline-flex min-h-11 min-w-0 items-center gap-2 text-xs font-bold text-emerald-700">{label}<PencilLine size={13} className="shrink-0" /></button>
+        : <span className="text-xs font-bold">{label}</span>}
+      <button type="button" disabled={range.month >= "9999-12"} onClick={() => onSelect(nextRange)} className="grid size-11 shrink-0 place-items-center rounded-xl hover:bg-slate-50" aria-label={id ? "Siklus berikutnya" : "Next cycle"}><ChevronRight size={17} /></button>
+    </div>
+    {editing && <CycleStartEditor key={range.month} range={range} previous={previousRange} next={nextRange} onClose={() => setEditing(false)} onSaved={() => { onSelect(range); setEditing(false); }} />}
+  </>;
+}
+
+function rangeLabel(start: string, end: string, locale: string) {
+  const fmt = new Intl.DateTimeFormat(locale === "id" ? "id-ID" : "en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return fmt.formatRange(new Date(start + "T00:00:00Z"), new Date(end + "T00:00:00Z"));
+}
+
+function CycleStartEditor({ range, previous, next, onClose, onSaved }: { range: Cycle; previous: Cycle; next: Cycle; onClose: () => void; onSaved: () => void }) {
+  const { data, setCycleStart } = useFinance();
+  const { locale } = usePreferences();
+  const id = locale === "id";
+  const regular = regularCycleStart(data.settings, range.month);
+  const [date, setDate] = useState(range.startDate);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const min = offsetDate(previous.startDate, 1);
+  const max = offsetDate(next.startDate < regular ? next.startDate : regular, -1);
+  const restoring = date === regular && range.startDate !== regular;
+  const valid = date !== range.startDate && (restoring ? date < next.startDate : date >= min && date <= max);
+  async function save() {
+    if (pending || !valid) return;
+    setPending(true);
+    try { await setCycleStart(range.month, restoring ? null : date); onSaved(); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : (id ? "Gagal menyimpan tanggal." : "Could not save the date.")); setPending(false); }
+  }
+  return <ResponsiveDialog title={id ? "Sesuaikan awal siklus ini" : "Adjust this cycle start"} pending={pending} onClose={onClose} onSubmit={event => { event.preventDefault(); void save(); }} footer={<>
+    <button type="button" className={secondaryButton} onClick={onClose}>{id ? "Batal" : "Cancel"}</button>
+    <button type="submit" disabled={!valid} className={primaryButton}>{id ? "Simpan" : "Save"}</button></>}>
+    <p className="text-sm">{id ? "Jadwal normal" : "Regular payday"} · {regular}</p>
+    <SettingsField label={id ? "Tanggal mulai pengganti" : "Adjusted start date"}><input required type="date" value={date} min={min} max={restoring ? regular : max} onChange={event => { setDate(event.target.value); setError(""); }} /></SettingsField>
+    {range.startDate !== regular && <button type="button" disabled={regular >= next.startDate} onClick={() => setDate(regular)} className="min-h-11 text-sm font-bold text-emerald-700">{id ? "Kembalikan ke jadwal normal" : "Restore regular payday"}</button>}
+    <div className="rounded-xl bg-slate-50 p-3 text-sm"><p>{id ? "Saat ini" : "Current range"} · {rangeLabel(range.startDate,range.endDate,locale)}</p>
+      {valid && <><p>{id ? "Setelah disimpan" : "After saving"} · {rangeLabel(date,range.endDate,locale)}</p><p>{id ? "Siklus sebelumnya" : "Previous cycle"} · {rangeLabel(previous.startDate,offsetDate(date,-1),locale)}</p></>}
+    </div>
+    {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
+  </ResponsiveDialog>;
 }

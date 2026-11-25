@@ -23,7 +23,7 @@ export function SetupView() {
   const [payday, setPayday] = useState(String(data.settings.payday ?? 25));
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const preview = getFinancialPeriod({ ...data.settings, cycleMode: mode, payday: Number(payday) || 25 }, data.referenceDate);
+  const preview = getFinancialPeriod({ ...data.settings, cycleMode: mode, payday: Number(payday) || 25, cycleStarts: Number(payday) === data.settings.payday ? data.settings.cycleStarts : undefined }, data.referenceDate);
   async function navigate(next: number) {
     if (saving) return; setSaving(true); setError("");
     try {

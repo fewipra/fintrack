@@ -27,7 +27,7 @@ test("payday on the first correctly crosses a month boundary", () => {
     assert.equal(period.startDate,"2026-07-31"); assert.equal(period.endDate,"2026-08-31");
   }
 });
-test("cycle navigator stays inside transaction history and Financial Plan horizon", () => {
+test("cycle navigator crosses years independently of records and plan horizon", () => {
   const data=cloneInitialFinanceData();
   data.referenceDate="2026-11-09";
   data.settings={cycleMode:"pay_cycle",payday:25,isConfigured:true};
@@ -37,8 +37,43 @@ test("cycle navigator stays inside transaction history and Financial Plan horizo
   assert.equal(active.range.startDate,"2026-10-23");
   assert.equal(active.previousRange?.startDate,"2026-09-25");
   assert.equal(active.nextRange?.startDate,"2026-11-25");
-  assert.equal(getCycleNavigation(data,"2020-01-01").range.startDate,"2026-08-25");
-  assert.equal(getCycleNavigation(data,"2030-01-01").range.startDate,"2026-12-25");
+  assert.equal(getCycleNavigation(data,"2020-01-01").range.startDate,"2019-12-25");
+  assert.equal(getCycleNavigation(data,"2030-01-01").range.startDate,"2029-12-25");
+});
+test("early payday moves the shared boundary, while plan and debt records retain their original cycle", () => {
+  const data = cloneInitialFinanceData();
+  data.referenceDate = "2026-12-23";
+  data.settings = { cycleMode: "pay_cycle", payday: 25, isConfigured: true, cycleStarts: {"2026-12":"2026-12-23"} };
+  data.transactions = ["22","23","24"].map(day => ({id:day,date:"2026-12-"+day,type:"income",categoryId:"salary",amount:100,entries:[],accountLabel:"Main"}));
+  data.financialPlan = {startCycleDate:"2026-11-25",endCycleDate:"2026-12-25",incomeCategoryId:"salary",expectedIncome:500,items:[],cycleOverrides:[{cycleStartDate:"2026-12-25",expectedIncome:600,itemOverrides:[]}]};
+  data.debts = [{id:"loan",accountId:"loan-account",providerName:"Test",type:"personal_loan"}];
+  data.debtPaymentPlans = [{debtId:"loan",cycleStartDate:"2026-12-25",amount:50}];
+  const {range,previousRange,nextRange} = getCycleNavigation(data,"2026-12");
+  assert.equal(range.startDate,"2026-12-23");
+  assert.equal(previousRange.endDate,"2026-12-22");
+  assert.equal(nextRange.startDate,"2027-01-25");
+  assert.equal(getPeriodSummary(data,previousRange).incomeTotal,100);
+  assert.equal(getPeriodSummary(data,range).incomeTotal,200);
+  const december = getFinancialPlanCycleSummaries(data,2026).at(-1)!;
+  assert.equal(december.expectedIncome,600);
+  assert.equal(december.actualIncome,200);
+  assert.equal(december.debtTotal,50);
+  const followingYear = getFinancialPlanCycleSummaries(data,2027);
+  assert.equal(followingYear.length,12);
+  assert.equal(followingYear[0].income,500);
+  assert.equal(getPeriodSummary(data,nextRange).incomeTotal,0);
+  data.settings.cycleStarts = {};
+  assert.equal(getCycleNavigation(data,"2026-12").range.startDate,"2026-12-25");
+  assert.equal(getPeriodSummary(data,getCycleNavigation(data,"2026-11").range).incomeTotal,300);
+});
+test("consecutive adjustments for payday 1 preserve nominal months across New Year", () => {
+  const data = cloneInitialFinanceData();
+  data.settings = {cycleMode:"pay_cycle",payday:1,isConfigured:true,cycleStarts:{"2027-01":"2026-12-29","2027-02":"2027-01-28"}};
+  data.referenceDate = "2026-12-30";
+  assert.equal(getFinancialPeriod(data.settings,data.referenceDate).month,"2027-01");
+  assert.equal(getCycleNavigation(data,"2027-01").range.endDate,"2027-01-27");
+  data.contractExitPlan = {contractEndDate:"2027-01-10",expectedSalary:500,expectedSaving:0,bpjsOpeningBalance:0,bpjsContribution:0};
+  assert.deepEqual(getContractExitProjection(data).map(c=>c.cycleStartDate),["2026-12-29","2027-01-28"]);
 });
 test("historical expense categories remain reported after category type changes", () => {
   const data=cloneInitialFinanceData();

@@ -15,6 +15,8 @@ export type PersonalAssetStatus = "active" | "disposed";
 export type FinanceSettings = {
   cycleMode: FinancialCycleMode;
   payday?: number;
+  /** Earlier pay dates, keyed by nominal YYYY-MM. */
+  cycleStarts?: Record<string, string>;
   isConfigured: boolean;
 };
 
@@ -191,6 +193,7 @@ export type FinancialPlan = {
 export type FinancialPlanDraft = Omit<FinancialPlan, "cycleOverrides" | "items"> & { items: Array<Omit<FinancialPlanItem, "id" | "sortOrder"> & { id?: string }> };
 export type FinancialPlanCycleOverrideDraft = FinancialPlanCycleOverride;
 export type FinancialPlanCycleSummary = {
+  storageKey: string;
   range: PeriodRange;
   expectedIncome: number;
   actualIncome: number;

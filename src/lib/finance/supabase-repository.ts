@@ -19,7 +19,7 @@ export class SupabaseFinanceRepository {
     const request = this.requests.get(key) ?? createRequestId();
     this.requests.set(key, request);
     const assetOperation = ["createPersonalAsset", "updatePersonalAsset", "deletePersonalAsset", "disposePersonalAsset", "saveExitPlan"].includes(action);
-    const financialPlanOperation = ["saveFinancialPlan", "setFinancialPlanCycleOverride"].includes(action);
+    const financialPlanOperation = ["saveFinancialPlan", "setFinancialPlanCycleOverride", "setCycleStart"].includes(action);
     const rpcName = financialPlanOperation ? "fintrack_financial_plan_mutate" : action === "saveContractExitPlan" || action === "saveDebtPaymentPlan" || action === "setFinancialAccountGroup" ? "fintrack_contract_exit_mutate" : assetOperation ? "fintrack_assets_mutate" : "fintrack_mutate";
     const { data, error } = await this.rpc(rpcName, { p_action: action, p_id: id ?? null, p_draft: draft, p_request_id: request });
     if (error) throw new Error(error.message);

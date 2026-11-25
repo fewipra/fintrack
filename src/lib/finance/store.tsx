@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth";
-import { getAccountBalances, getBudgetSummaries, getContractExitProjection, getDashboardSummary, getDebtDashboardSummary, getExitPlanProjection, getFinancialPlanCycleSummaries, getPeriodSummary, getTransactions } from "@/lib/finance/calculations";
+import { getAccountBalances, getBudgetSummaries, getContractExitProjection, getDashboardSummary, getDebtDashboardSummary, getExitPlanProjection, getPeriodSummary, getTransactions } from "@/lib/finance/calculations";
 import { SupabaseFinanceRepository } from "@/lib/finance/supabase-repository";
 import type { AccountDraft, CategoryDraft, ContractExitPlanDraft, CreateDebtDraft, DebtPaymentDraft, DebtPaymentResult, ExitPlanDraft, FinanceData, FinancialPlanCycleOverrideDraft, FinancialPlanDraft, OnboardingState, PeriodRange, PeriodSummary, PersonalAssetDraft, TransactionDraft, UpdateDebtDraft } from "@/lib/finance/types";
 
@@ -13,7 +13,7 @@ const emptyData: FinanceData = {
 };
 type FinanceContextValue = {
   data: FinanceData; accounts: ReturnType<typeof getAccountBalances>; dashboard: ReturnType<typeof getDashboardSummary>;
-  transactions: ReturnType<typeof getTransactions>; budgets: ReturnType<typeof getBudgetSummaries>; debtDashboard: ReturnType<typeof getDebtDashboardSummary>; exitPlanProjection: ReturnType<typeof getExitPlanProjection>; contractExitProjection: ReturnType<typeof getContractExitProjection>; financialPlanCycles: ReturnType<typeof getFinancialPlanCycleSummaries>;
+  transactions: ReturnType<typeof getTransactions>; budgets: ReturnType<typeof getBudgetSummaries>; debtDashboard: ReturnType<typeof getDebtDashboardSummary>; exitPlanProjection: ReturnType<typeof getExitPlanProjection>; contractExitProjection: ReturnType<typeof getContractExitProjection>;
   status: "loading" | "ready" | "error"; error: string | null; refresh: () => Promise<void>;
   createTransaction: (draft: TransactionDraft) => Promise<string>;
   updateTransaction: (id: string, draft: TransactionDraft) => Promise<void>; deleteTransaction: (id: string) => Promise<void>;
@@ -28,6 +28,7 @@ type FinanceContextValue = {
   saveDebtPaymentPlan: (draft: { debtId: string; cycleStartDate: string; amount: number }) => Promise<void>;
   saveFinancialPlan: (draft: FinancialPlanDraft) => Promise<void>;
   setFinancialPlanCycleOverride: (draft: FinancialPlanCycleOverrideDraft) => Promise<void>;
+  setCycleStart: (month: string, date: string | null) => Promise<void>;
   updateFinanceSettings: (settings: Partial<FinanceData["settings"]>) => Promise<void>;
   resetTransactions: () => Promise<void>;
   getPeriodSummary: (range: PeriodRange) => PeriodSummary;
@@ -79,7 +80,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setWorkspace({ owner: userId, data: response.data }); setFailure(null);
     return response.result;
   };
-  const summary = useMemo(() => ({ accounts: getAccountBalances(data), dashboard: getDashboardSummary(data), debtDashboard: getDebtDashboardSummary(data), transactions: getTransactions(data), budgets: getBudgetSummaries(data), exitPlanProjection: getExitPlanProjection(data), contractExitProjection: getContractExitProjection(data), financialPlanCycles: getFinancialPlanCycleSummaries(data) }), [data]);
+  const summary = useMemo(() => ({ accounts: getAccountBalances(data), dashboard: getDashboardSummary(data), debtDashboard: getDebtDashboardSummary(data), transactions: getTransactions(data), budgets: getBudgetSummaries(data), exitPlanProjection: getExitPlanProjection(data), contractExitProjection: getContractExitProjection(data) }), [data]);
   const value: FinanceContextValue = {
     data, ...summary, status, error, refresh,
     createTransaction: async draft => (await mutate("createTransaction",draft)).id,
@@ -105,6 +106,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     saveDebtPaymentPlan: async draft => { await mutate("saveDebtPaymentPlan",draft); },
     saveFinancialPlan: async draft => { await mutate("saveFinancialPlan",draft); },
     setFinancialPlanCycleOverride: async draft => { await mutate("setFinancialPlanCycleOverride",draft); },
+    setCycleStart: async (month,date) => { await mutate("setCycleStart", { month, date }); },
     updateFinanceSettings: async settings => { await mutate("updateFinanceSettings",settings); },
     resetTransactions: async () => { await repository.resetTransactions(); await refresh(); },
     getPeriodSummary: range => getPeriodSummary(data,range),

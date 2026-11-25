@@ -7,6 +7,10 @@ import type { AppLocale, ThemePreference, UserPreferences } from "@/lib/preferen
 
 export type { AppLocale, ThemePreference, UserPreferences } from "@/lib/preferences-data";
 const exactIndonesian: Record<string, string> = {
+  "Your template repeats every pay cycle.": "Templat Anda berulang setiap siklus gajian.",
+  "Set your expected salary and recurring bills once. Your template repeats every pay cycle.": "Atur perkiraan gaji dan tagihan rutin sekali. Templat Anda berulang setiap siklus gajian.",
+  "Choose an earlier start between the adjacent cycle starts.": "Pilih tanggal yang lebih awal dan berada di antara awal kedua siklus di sebelahnya.",
+  "Adjustments require a pay cycle.": "Penyesuaian tanggal memerlukan mode siklus gajian.",
   "Home": "Beranda", "Activity": "Aktivitas", "Add": "Tambah", "Accounts": "Akun", "Debt": "Utang", "Insights": "Wawasan", "Exit Plan": "Rencana Keluar", "Settings": "Pengaturan",
   "Profile": "Profil", "Finance": "Keuangan", "Financial Cycle": "Siklus Keuangan", "Categories & Mapping": "Kategori & Pemetaan", "Sign Out": "Keluar", "Back to Insights": "Kembali ke Wawasan",
   "Light": "Terang", "Dark": "Gelap", "System": "Sistem", "Theme": "Tema", "Language": "Bahasa", "Appearance": "Tampilan",

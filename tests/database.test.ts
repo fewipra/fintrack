@@ -182,6 +182,25 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
     assert.equal(overridden.data.financialPlan?.cycleOverrides[0].itemOverrides[0].amount,1600000);
     assert.equal((await workspace()).transactions.length,before);
   });
+  await t.test("early payday is per user, reversible and validates both neighbours", async () => {
+    const adjust = (month: string, date: string | null) => mutateFinancialPlan("setCycleStart",{month,date});
+    const before = (await workspace()).transactions;
+    await adjust("2026-12","2026-12-23");
+    await assert.rejects(adjust("2026-12","2026-11-25"),/earlier start/);
+    await assert.rejects(adjust("2026-12","2026-12-26"),/earlier start/);
+    await adjust("2027-01","2026-12-24");
+    await assert.rejects(adjust("2026-12",null),/earlier start/);
+    await login(other,otherSession);
+    assert.equal((await db.query("select * from public.pay_cycle_adjustments")).rows.length,0);
+    await login();
+    assert.equal((await workspace()).settings.cycleStarts?.["2027-01"],"2026-12-24");
+    await adjust("2027-01",null);
+    await adjust("2026-12",null);
+    assert.deepEqual((await workspace()).settings.cycleStarts,{});
+    const future = await mutateFinancialPlan("setFinancialPlanCycleOverride",{cycleStartDate:"2027-01-25",expectedIncome:7000000,itemOverrides:[]});
+    assert.equal(future.data.financialPlan?.cycleOverrides.at(-1)?.expectedIncome,7000000);
+    assert.deepEqual((await workspace()).transactions,before);
+  });
   await t.test("a lost response can be retried without duplicating a committed transaction", async () => {
     let dropResponse = true;
     const repository = new SupabaseFinanceRepository(user, async (name, args) => {
