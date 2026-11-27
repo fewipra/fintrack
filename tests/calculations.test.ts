@@ -1,3 +1,4 @@
+import { getWeeklyExpenses } from "../src/lib/finance/weeks";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cloneInitialFinanceData, getDailyExpenses, getContractExitProjection, getCycleNavigation, getExitPlanProjection, getFinancialPlanCycleSummaries, getFinancialPeriod, getSuggestedDebtPayment, getPeriodSummary } from "../src/lib/finance/calculations";
@@ -225,4 +226,36 @@ test("daily expenses follow transaction date and type, edits, deletions, and the
   assert.equal(getDailyExpenses(data.transactions.slice(1), today, cycle), 28_000);
   assert.equal(getDailyExpenses([], today, cycle), 0);
   assert.equal(getDailyExpenses(data.transactions, today, getFinancialPeriod(data.settings, "2026-12-01")), null);
+});
+
+test("weekly expenses partition a calendar month including its partial weeks and track edited records", () => {
+  const data = cloneInitialFinanceData();
+  const range = getFinancialPeriod(data.settings, "2026-11-15");
+  const expense = { id: "bill", type: "expense" as const, date: "2026-11-01", amount: 50_000, accountLabel: "Bank", entries: [] };
+  data.transactions = [expense, { ...expense, id: "food", date: "2026-11-30" },
+    { ...expense, id: "next", date: "2026-12-01" }, { ...expense, id: "old", date: "2026-10-31" },
+    { ...expense, id: "pay", type: "transfer", debtId: "loan" }, { ...expense, id: "buy", type: "investment" }];
+  const buckets = () => getWeeklyExpenses(data.transactions, range, "2026-12-01", 0).weeks;
+  assert.equal(buckets().length, 6);
+  assert.deepEqual(buckets()[0], { startDate: "2026-11-01", endDate: "2026-11-01", amount: 50_000 });
+  assert.deepEqual(buckets().at(-1), { startDate: "2026-11-30", endDate: "2026-11-30", amount: 50_000 });
+  assert.deepEqual(buckets().map(week => week.amount), [50_000, 0, 0, 0, 0, 50_000]);
+  data.transactions[0] = { ...expense, date: "2026-11-06", amount: 100_000 };
+  data.transactions.splice(1, 1);
+  assert.equal(buckets()[1].amount, 100_000);
+  assert.equal(buckets().reduce((sum, week) => sum + week.amount, 0), getPeriodSummary(data, range).expenseTotal);
+});
+
+test("six-week windows cross years without overlap and stop at the earliest expense", () => {
+  const today = "2027-01-03";
+  const tx = { id: "old", type: "expense" as const, date: "2026-11-22", amount: 25_000, accountLabel: "Bank", entries: [] };
+  const newest = getWeeklyExpenses([tx], null, today, 0);
+  const oldest = getWeeklyExpenses([tx], null, today, 9);
+  assert.equal(newest.weeks[0].startDate, "2026-11-23");
+  assert.equal(newest.weeks[5].endDate, today);
+  assert.equal(oldest.weeks[5].endDate, tx.date);
+  assert.equal(oldest.weeks[5].amount, tx.amount);
+  assert.equal(oldest.currentPage, 1);
+  assert.equal(oldest.lastPage, 1);
+  assert.equal(getWeeklyExpenses([], null, today, 0).hasExpenses, false);
 });
