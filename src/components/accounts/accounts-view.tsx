@@ -4,7 +4,7 @@ import { ArrowRight, ChevronDown, Landmark, WalletCards } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
-import { BalanceAmount, BalanceToggle, BalanceVisibility } from "@/components/finance/balance-visibility";
+import { BalanceAmount, BalanceToggle } from "@/components/finance/balance-visibility";
 import { AppIcon } from "@/components/app/app-icon";
 import { PageHeader } from "@/components/app/app-shell";
 import { debtTypeLabel } from "@/lib/finance/catalog";
@@ -30,7 +30,7 @@ export function AccountsView() {
   const debtTotal = debtLeafAccounts.reduce((sum, account) => sum + Math.max(account.currentBalance, 0), 0);
 
   return (
-    <BalanceVisibility><div className="mx-auto w-full max-w-5xl px-5 py-7 lg:px-10 lg:py-10">
+    <div className="mx-auto w-full max-w-5xl px-5 py-7 lg:px-10 lg:py-10">
       <PageHeader title="Accounts" />
 
       <section className="relative mt-6 overflow-hidden rounded-[1.7rem] bg-gradient-to-br from-emerald-500 via-emerald-600 to-emerald-800 px-6 py-6 text-white shadow-[0_18px_32px_-17px_rgba(4,120,87,0.65)]">
@@ -71,7 +71,7 @@ export function AccountsView() {
         </div>
         <div className="mt-5 grid gap-2 sm:grid-cols-2"><Link href="/debts" className="flex items-center justify-between rounded-2xl bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700 transition hover:bg-rose-100">Manage debt <ArrowRight size={17} /></Link><Link href="/settings/categories" className="flex items-center justify-between rounded-2xl bg-slate-50 px-4 py-3 text-sm font-bold text-slate-700 transition hover:bg-emerald-50 hover:text-emerald-800">Manage categories <ArrowRight size={17} /></Link></div>
       </section>
-    </div></BalanceVisibility>
+    </div>
   );
 }
 

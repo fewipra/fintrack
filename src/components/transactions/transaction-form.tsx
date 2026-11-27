@@ -45,7 +45,7 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
   const defaultSource = accounts.find(account => account.role === "main")?.id ?? accounts.find(account => account.type === "asset" && account.subtype !== "investment")?.id ?? "";
   const [accountId, setAccountId] = useState(editing ? (editing.type === "income" ? editing.destinationAccountId ?? "" : editing.sourceAccountId ?? "") : defaultSource);
   const [fromAccountId, setFromAccountId] = useState(editing?.sourceAccountId ?? defaultSource);
-  const [toAccountId, setToAccountId] = useState(editing?.destinationAccountId ?? accounts.find(account => account.role === "spending")?.id ?? accounts.find(account => account.type === "asset" && account.id !== defaultSource)?.id ?? "");
+  const [toAccountId, setToAccountId] = useState(editing?.destinationAccountId ?? accounts.find(account => account.role === "spending" && account.id !== defaultSource)?.id ?? accounts.find(account => account.type === "asset" && !account.isGroup && account.subtype !== "investment" && account.id !== defaultSource)?.id ?? "");
   const [investmentActivity, setInvestmentActivity] = useState<InvestmentActivity>(editing?.investmentActivity ?? "buy");
   const activeDebts = useMemo(() => data.debts.map((debt) => ({ debt, account: accounts.find((account) => account.id === debt.accountId) })).filter((item) => (item.account?.currentBalance ?? 0) > 0).sort((a, b) => (a.debt.dueDate ?? "9999-12-31").localeCompare(b.debt.dueDate ?? "9999-12-31")), [accounts, data.debts]);
   const [debtId, setDebtId] = useState(editing?.debtId ?? requestedDebtId ?? activeDebts[0]?.debt.id ?? "");
@@ -56,6 +56,7 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
   const assetAccounts = accounts.filter((account) => account.type === "asset" && !account.isGroup);
   const investmentAccounts = assetAccounts.filter((account) => account.subtype === "investment");
   const cashAccounts = assetAccounts.filter((account) => account.subtype !== "investment");
+  const transferOptions = cashAccounts.map(account => ({ value: account.id, label: `${account.name} · ${formatIdr(account.currentBalance)}` }));
   const expenseAccounts = accounts.filter((account) => !account.isGroup && (account.type === "asset" || ["credit_card", "paylater"].includes(account.subtype)));
   const selectedDebt = activeDebts.find((item) => item.debt.id === debtId) ?? (editing?.debtId ? { debt: data.debts.find((item) => item.id === editing.debtId)!, account: accounts.find((account) => account.id === editing.destinationAccountId) } : undefined);
 
@@ -167,7 +168,17 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
 
         {(type === "income" || type === "expense") && <FormSelect label={type === "income" ? "Deposit account" : "Payment source"} value={accountId} onChange={setAccountId} options={(type === "income" ? assetAccounts : expenseAccounts).map((account) => ({ value: account.id, label: `${account.name} · ${formatIdr(account.currentBalance)}` }))} />}
 
-        {type === "transfer" && <section className="space-y-4"><FormSelect label="From account" value={fromAccountId} onChange={setFromAccountId} options={cashAccounts.map((account) => ({ value: account.id, label: `${account.name} · ${formatIdr(account.currentBalance)}` }))} /><FormSelect label="To account" value={toAccountId} onChange={setToAccountId} options={cashAccounts.map((account) => ({ value: account.id, label: `${account.name} · ${formatIdr(account.currentBalance)}` }))} /><p className="rounded-2xl bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-600">Transfers move money only between Financial Accounts. Use <strong>Pay Debt</strong> to make a debt payment.</p></section>}
+        {type === "transfer" && <section className="min-w-0 rounded-[1.7rem] bg-white p-5 shadow-[0_14px_35px_-28px_rgba(15,23,42,0.35)]">
+          <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-end">
+            <FormSelect inline label="From account" value={fromAccountId} onChange={id => {
+              setFromAccountId(id);
+              if (id === toAccountId) setToAccountId("");
+            }} options={transferOptions} />
+            <ArrowRight size={18} aria-hidden="true" className="ml-3 rotate-90 text-emerald-600 sm:mb-4 sm:ml-0 sm:rotate-0" />
+            <FormSelect inline label="To account" value={toAccountId} onChange={setToAccountId} options={transferOptions} excludedValue={fromAccountId} placeholder="Select destination account" />
+          </div>
+          <p className="mt-4 border-t border-slate-100 pt-3 text-sm leading-6 text-slate-600">Use Pay Debt for payments to a debt account.</p>
+        </section>}
 
         {type === "investment" && <section className="space-y-4"><div className="rounded-2xl bg-slate-100 p-1.5"><div className="grid grid-cols-3 gap-1.5">{(["buy", "sell", "redemption"] as InvestmentActivity[]).map((item) => <button type="button" key={item} onClick={() => switchInvestmentActivity(item)} className={`h-9 rounded-xl text-xs font-bold capitalize ${investmentActivity === item ? "bg-white text-emerald-700 shadow-sm" : "text-slate-500"}`}>{item === "buy" ? "Buy" : item === "sell" ? "Sell" : "Redemption"}</button>)}</div></div><FormSelect label={investmentActivity === "buy" ? "Funding account" : "From investment"} value={fromAccountId} onChange={setFromAccountId} options={(investmentActivity === "buy" ? cashAccounts : investmentAccounts).map((account) => ({ value: account.id, label: `${account.name} · ${formatIdr(account.currentBalance)}` }))} /><FormSelect label={investmentActivity === "buy" ? "Investment account" : "Deposit account"} value={toAccountId} onChange={setToAccountId} options={(investmentActivity === "buy" ? investmentAccounts : cashAccounts).map((account) => ({ value: account.id, label: `${account.name} · ${formatIdr(account.currentBalance)}` }))} /></section>}
 
@@ -181,6 +192,6 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
   );
 }
 
-function FormSelect({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string }> }) {
-  return <label className="block rounded-[1.7rem] bg-white p-5 text-sm font-extrabold shadow-[0_14px_35px_-28px_rgba(15,23,42,0.35)]">{label}<span className="relative mt-3 block"><select value={value} onChange={(event) => onChange(event.target.value)} className="h-12 w-full appearance-none rounded-2xl border border-slate-200 bg-white px-3 pr-10 text-sm font-bold text-slate-700 outline-none focus:border-emerald-500">{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><ChevronDown className="pointer-events-none absolute right-3 top-3 text-slate-400" size={19} /></span></label>;
+function FormSelect({ label, value, onChange, options, inline = false, excludedValue, placeholder }: { inline?: boolean; excludedValue?: string; placeholder?: string; label: string; value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string }> }) {
+  return <label className={`block min-w-0 text-sm font-extrabold ${inline ? "" : "rounded-[1.7rem] bg-white p-5 shadow-[0_14px_35px_-28px_rgba(15,23,42,0.35)]"}`}>{label}<span className="relative mt-3 block"><select required={Boolean(placeholder)} value={value} onChange={(event) => onChange(event.target.value)} className="h-12 w-full appearance-none rounded-2xl border border-slate-200 bg-white px-3 pr-10 text-sm font-bold text-slate-700 outline-none focus:border-emerald-500">{placeholder && <option disabled value="">{placeholder}</option>}{options.map((option) => <option key={option.value} disabled={option.value === excludedValue} value={option.value}>{option.label}</option>)}</select><ChevronDown className="pointer-events-none absolute right-3 top-3 text-slate-400" size={19} /></span></label>;
 }

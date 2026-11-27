@@ -80,8 +80,8 @@ export function getAdjacentFinancialPeriod(settings: FinanceSettings, range: Per
   return getFinancialPeriod(settings, offsetDate(pivot, direction));
 }
 
-export function getCycleNavigation(data: FinanceData, selected?: string | null) {
-  const activeRange = getFinancialPeriod(data.settings, data.referenceDate);
+export function getCycleNavigation(data: FinanceData, selected?: string | null, referenceDate = data.referenceDate) {
+  const activeRange = getFinancialPeriod(data.settings, referenceDate);
   let range = activeRange;
   if (selected && /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(selected)) {
     range = getCycleForMonth(data.settings, selected);
@@ -367,6 +367,12 @@ export function getTransactions(data: FinanceData): EnrichedTransaction[] {
 
 export function getPeriodTransactions(data: FinanceData, range: PeriodRange): EnrichedTransaction[] {
   return getTransactions(data).filter((transaction) => isDateInRange(transaction.date, range));
+}
+
+export function getDailyExpenses(transactions: FinancialTransaction[], date: string, range: PeriodRange) {
+  if (!isDateInRange(date, range)) return null;
+  return transactions.reduce((sum, transaction) =>
+    transaction.type === "expense" && transaction.date === date ? sum + transaction.amount : sum, 0);
 }
 
 export function getPeriodSummary(data: FinanceData, range: PeriodRange): PeriodSummary {

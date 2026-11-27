@@ -2,8 +2,9 @@
 
 import { ChevronLeft, ChevronRight, PencilLine } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 
+import { getToday } from "@/lib/finance/format";
 import { getCycleNavigation, getCycleForMonth, regularCycleStart, offsetDate } from "@/lib/finance/calculations";
 import { useFinance } from "@/lib/finance/store";
 import { ResponsiveDialog, SettingsField, primaryButton, secondaryButton } from "@/components/settings/settings-ui";
@@ -11,15 +12,33 @@ import { usePreferences } from "@/lib/preferences";
 
 type Cycle = ReturnType<typeof getCycleForMonth>;
 
+function subscribeToLocalDay(notify: () => void) {
+  let timer: number;
+  const schedule = () => {
+    clearTimeout(timer);
+    notify();
+    const midnight = new Date();
+    midnight.setHours(24, 0, 0, 0);
+    timer = window.setTimeout(schedule, Math.max(1, midnight.getTime() - Date.now()));
+  };
+  schedule();
+  document.addEventListener("visibilitychange", schedule);
+  return () => {
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", schedule);
+  };
+}
+
 export function useCycleNavigation() {
   const { data } = useFinance();
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const navigation = useMemo(() => getCycleNavigation(data, searchParams.get("cycle")), [data, searchParams]);
+  const today = useSyncExternalStore(subscribeToLocalDay, getToday, () => data.referenceDate ?? "1970-01-01");
+  const navigation = useMemo(() => getCycleNavigation(data, searchParams.get("cycle"), today), [data, searchParams, today]);
   const hrefFor = useCallback((targetPath: string, range = navigation.range) => `${targetPath}?cycle=${encodeURIComponent(range.month)}`, [navigation.range]);
   const goTo = useCallback((range: Cycle) => router.push(hrefFor(pathname, range), { scroll: false }), [hrefFor, pathname, router]);
-  return { ...navigation, goTo, hrefFor };
+  return { ...navigation, today, goTo, hrefFor };
 }
 
 export function CycleNavigator({ range, previousRange, nextRange, onSelect }: { range: Cycle; previousRange: Cycle; nextRange: Cycle; onSelect: (range: Cycle) => void }) {

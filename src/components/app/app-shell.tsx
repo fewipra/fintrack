@@ -5,6 +5,7 @@ import { ChartNoAxesCombined, CirclePlus, House, Landmark, LogOut, ReceiptText, 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { BalanceVisibility } from "@/components/finance/balance-visibility";
 import { FinTrackMark } from "@/components/fintrack-mark";
 import { useFinance } from "@/lib/finance/store";
 import { useAuth } from "@/lib/auth";
@@ -23,6 +24,11 @@ const navigation = [
 const mobileNavigation = navigation.filter((item) => item.href !== "/accounts" && item.href !== "/exit-plan");
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  return <BalanceVisibility key={user?.id}><ShellContent>{children}</ShellContent></BalanceVisibility>;
+}
+
+function ShellContent({ children }: { children: React.ReactNode }) {
   const { user, signOut, status: authStatus, error: authError, refreshUser } = useAuth();
   const [signOutError, setSignOutError] = useState("");
   const pathname = usePathname();

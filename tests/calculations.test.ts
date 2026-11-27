@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cloneInitialFinanceData, getContractExitProjection, getCycleNavigation, getExitPlanProjection, getFinancialPlanCycleSummaries, getFinancialPeriod, getSuggestedDebtPayment, getPeriodSummary } from "../src/lib/finance/calculations";
+import { cloneInitialFinanceData, getDailyExpenses, getContractExitProjection, getCycleNavigation, getExitPlanProjection, getFinancialPlanCycleSummaries, getFinancialPeriod, getSuggestedDebtPayment, getPeriodSummary } from "../src/lib/finance/calculations";
 import { createRequestId } from "../src/lib/id";
 import { formatIdr } from "../src/lib/finance/format";
 import { postTransaction, TransactionValidationError } from "../src/lib/finance/posting";
@@ -208,4 +208,21 @@ test("payment suggestion uses the unpaid cycle plan for this debt and caps it at
   assert.equal(suggested("2026-12-23"), 0);
   data.transactions.push({ ...payment, id: "extra" });
   assert.equal(suggested("2026-12-23"), 0);
+});
+
+test("daily expenses follow transaction date and type, edits, deletions, and the selected cycle", () => {
+  const data = cloneInitialFinanceData();
+  const today = "2026-11-27";
+  const cycle = getFinancialPeriod(data.settings, today);
+  const bill = { id: "bill", type: "expense" as const, amount: 150_000, date: today, categoryId: "bills", entries: [], accountLabel: "Credit card" };
+  data.transactions = [bill, { ...bill, id: "meal", categoryId: "food", amount: 28_000 },
+    { ...bill, id: "yesterday", date: "2026-11-26" }, { ...bill, id: "salary", type: "income" },
+    { ...bill, id: "transfer", type: "transfer" }, { ...bill, id: "payment", type: "transfer", debtId: "loan" },
+    { ...bill, id: "buy", type: "investment", investmentActivity: "buy" }];
+  assert.equal(getDailyExpenses(data.transactions, today, cycle), 178_000);
+  data.transactions[0] = { ...bill, amount: 100_000 };
+  assert.equal(getDailyExpenses(data.transactions, today, cycle), 128_000);
+  assert.equal(getDailyExpenses(data.transactions.slice(1), today, cycle), 28_000);
+  assert.equal(getDailyExpenses([], today, cycle), 0);
+  assert.equal(getDailyExpenses(data.transactions, today, getFinancialPeriod(data.settings, "2026-12-01")), null);
 });

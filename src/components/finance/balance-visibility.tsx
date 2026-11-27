@@ -1,7 +1,7 @@
 "use client";
 
 import { Eye, EyeOff } from "lucide-react";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { formatIdr } from "@/lib/finance/format";
 import { usePreferences } from "@/lib/preferences";
 
@@ -9,21 +9,6 @@ const BalanceContext = createContext({ visible: false, toggle: () => {} });
 
 export function BalanceVisibility({ children }: { children: ReactNode }) {
   const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const hide = () => setVisible(false);
-    const onVisibilityChange = () => { if (document.hidden) hide(); };
-    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) hide(); };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("pagehide", hide);
-    window.addEventListener("pageshow", onPageShow);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("pagehide", hide);
-      window.removeEventListener("pageshow", onPageShow);
-      // Next can preserve page state while disconnecting a route's effects.
-      hide();
-    };
-  }, []);
   return <BalanceContext.Provider value={{ visible, toggle: () => setVisible(current => !current) }}>{children}</BalanceContext.Provider>;
 }
 
