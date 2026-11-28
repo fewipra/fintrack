@@ -96,3 +96,10 @@ payments, or schedule history.
 The latest migration adds server-backed setup progress, the quick-tour state, and dismissed
 contextual tips. Run it before testing new-user setup or the product tour. It does not send
 existing users back through setup; completed workspaces remain completed.
+
+## Annual Financial Plans and debt schedules
+
+Apply `supabase/migrations/202611280001_annual_plans_debt_schedule.sql` after the pay-cycle
+adjustments migration and before deploying the updated client. It migrates the existing salary
+and recurring bills to their original nominal pay year and preserves explicit cycle overrides.
+The debt editor uses the new atomic schedule RPC. Existing payments remain in the ledger.

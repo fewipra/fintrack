@@ -5,6 +5,20 @@ import { createRequestId } from "@/lib/id";
 type MutationResult = { id: string; transactionId?: string } & Partial<DebtPaymentResult>;
 type MutationResponse = { data: FinanceData; result: MutationResult };
 type RpcTransport = (name: string, args?: Record<string, unknown>) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
+const mutationEndpoints: Record<string, string> = {
+  createPersonalAsset: "fintrack_assets_mutate",
+  updatePersonalAsset: "fintrack_assets_mutate",
+  deletePersonalAsset: "fintrack_assets_mutate",
+  disposePersonalAsset: "fintrack_assets_mutate",
+  saveExitPlan: "fintrack_assets_mutate",
+  saveFinancialPlan: "fintrack_annual_plan_mutate",
+  setFinancialPlanCycleOverride: "fintrack_annual_plan_mutate",
+  setCycleStart: "fintrack_financial_plan_mutate",
+  saveContractExitPlan: "fintrack_contract_exit_mutate",
+  setFinancialAccountGroup: "fintrack_contract_exit_mutate",
+  replaceDebtSchedule: "replace_debt_schedule",
+};
+
 export class SupabaseFinanceRepository {
   constructor(private owner: string, private rpc: RpcTransport = (name, args) => getSupabaseBrowserClient().rpc(name, args)) {}
   // Keep an unconfirmed request ID for retries after a lost response.
@@ -18,9 +32,7 @@ export class SupabaseFinanceRepository {
     const key = JSON.stringify([this.owner, action, id ?? null, draft], (_key, value) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a],[b]) => a.localeCompare(b))) : value);
     const request = this.requests.get(key) ?? createRequestId();
     this.requests.set(key, request);
-    const assetOperation = ["createPersonalAsset", "updatePersonalAsset", "deletePersonalAsset", "disposePersonalAsset", "saveExitPlan"].includes(action);
-    const financialPlanOperation = ["saveFinancialPlan", "setFinancialPlanCycleOverride", "setCycleStart"].includes(action);
-    const rpcName = financialPlanOperation ? "fintrack_financial_plan_mutate" : action === "saveContractExitPlan" || action === "saveDebtPaymentPlan" || action === "setFinancialAccountGroup" ? "fintrack_contract_exit_mutate" : assetOperation ? "fintrack_assets_mutate" : "fintrack_mutate";
+    const rpcName = mutationEndpoints[action] ?? "fintrack_mutate";
     const { data, error } = await this.rpc(rpcName, { p_action: action, p_id: id ?? null, p_draft: draft, p_request_id: request });
     if (error) throw new Error(error.message);
     this.requests.delete(key);

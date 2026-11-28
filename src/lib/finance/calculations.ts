@@ -221,43 +221,102 @@ export function getDefaultFinancialPlanEndCycle(settings: FinanceSettings, refer
   return regularCycleStart(settings, month.slice(0, 4) + "-12");
 }
 
-function getDebtPaidInCycle(data: FinanceData, debtId: string, range: BudgetCycle) {
-  return data.transactions.reduce((paid, transaction) =>
-    transaction.type === "transfer" && transaction.debtId === debtId && isDateInRange(transaction.date, range)
-      ? paid + transaction.amount : paid, 0);
+/** Explicit targets are stable. Only unpaid amounts consume the live ledger balance. */
+export function getDebtSchedule(data: FinanceData, debtId: string, balance: number, through?: string) {
+  const active = getFinancialPeriod(data.settings, data.referenceDate).month;
+  const targets = new Map<string, number>();
+  const paid = new Map<string, number>();
+  for (const row of data.debtPaymentPlans ?? []) {
+    if (row.debtId === debtId) targets.set(planStartMonth(data.settings, row.cycleStartDate), row.amount);
+  }
+  for (const tx of data.transactions) {
+    if (tx.debtId !== debtId || tx.type !== "transfer") continue;
+    const month = getFinancialPeriod(data.settings, tx.date).month;
+    paid.set(month, (paid.get(month) ?? 0) + tx.amount);
+  }
+  const rows = new Map<string, { target: number; paid: number; unpaid: number }>();
+  let remaining = Math.max(0, balance);
+  const deferred: number[] = [];
+  let installment = 0;
+  const months = [...targets.keys()].sort();
+  const last = months.at(-1);
+  for (const month of months) {
+    const target = targets.get(month)!;
+    const actual = paid.get(month) ?? 0;
+    const unpaid = month < active ? 0 : Math.min(remaining, Math.max(0, target - actual));
+    remaining -= unpaid;
+    if (month < active && actual < target) deferred.push(target - actual);
+    if (target > 0) installment = target;
+    rows.set(month, { target, paid: actual, unpaid });
+  }
+  if (last && installment && last < "9999-12") {
+    // Each closed tail cycle sends its own unpaid installment to the back. A smaller
+    // final installment already promised for an intervening month keeps its place.
+    let head = 0;
+    let month = shiftCycleMonth(last, 1);
+    while (head < deferred.length && deferred[head] > 0 && (!through || month <= through)) {
+      const actual = paid.get(month) ?? 0;
+      const target = Math.min(deferred[head], installment);
+      deferred[head] -= target;
+      if (!deferred[head]) head++;
+      const gap = Math.max(0, target - actual);
+      const unpaid = month < active ? 0 : Math.min(remaining, gap);
+      if (month >= active && !remaining && !actual) break;
+      rows.set(month, { target: month < active ? target : Math.min(target, actual + unpaid), paid: actual, unpaid });
+      remaining -= unpaid;
+      if (month < active && gap > 0) deferred.push(gap);
+      if (month === "9999-12") break;
+      month = shiftCycleMonth(month, 1);
+    }
+  }
+  for (const [month, actual] of paid) {
+    if (!rows.has(month)) rows.set(month, { target: 0, paid: actual, unpaid: 0 });
+  }
+  return rows;
 }
 
 export function getSuggestedDebtPayment(data: FinanceData, debtId: string, date: string, outstanding: number) {
   if (!date || !debtId || outstanding <= 0) return 0;
-  const cycle = getFinancialPeriod(data.settings, date);
-  const key = regularCycleStart(data.settings, cycle.month);
-  const plan = data.debtPaymentPlans?.find(item => item.debtId === debtId && item.cycleStartDate === key);
-  if (!plan) return 0;
-  return Math.max(0, Math.min(outstanding, plan.amount - getDebtPaidInCycle(data, debtId, cycle)));
+  const month = getFinancialPeriod(data.settings, date).month;
+  return getDebtSchedule(data, debtId, outstanding, month).get(month)?.unpaid ?? 0;
+}
+
+export function annualFinancialPlan(data: FinanceData, year: number) {
+  if (data.financialPlans) return data.financialPlans.find(plan => plan.year === year);
+  const legacy = data.financialPlan;
+  return legacy && Number(planStartMonth(data.settings, legacy.startCycleDate).slice(0, 4)) === year ? legacy : undefined;
 }
 
 export function getFinancialPlanCycleSummaries(data: FinanceData, year = Number(getFinancialPeriod(data.settings, data.referenceDate).month.slice(0, 4))): FinancialPlanCycleSummary[] {
-  const plan = data.financialPlan;
-  if (!plan || data.settings.cycleMode !== "pay_cycle") return [];
-  const firstMonth = planStartMonth(data.settings, plan.startCycleDate);
-  const overrides = new Map(plan.cycleOverrides.map((item) => [item.cycleStartDate, item]));
-  const debtPlans = new Map((data.debtPaymentPlans ?? []).map((item) => [`${item.debtId}:${item.cycleStartDate}`, item.amount]));
+  if (data.settings.cycleMode !== "pay_cycle") return [];
+  const plan = annualFinancialPlan(data, year);
+  const firstMonth = plan ? planStartMonth(data.settings, plan.startCycleDate) : String(year) + "-01";
+  const overrides = new Map(plan?.cycleOverrides.map(item => [item.cycleStartDate, item]));
+  const balances = getAccountBalances(data);
+  const schedules = new Map(data.debts.map(debt => [debt.id, getDebtSchedule(data, debt.id,
+    balances.find(account => account.id === debt.accountId)?.currentBalance ?? 0, year + "-12")]));
   const months = Array.from({ length: 12 }, (_, i) => String(year).padStart(4, "0") + "-" + String(i + 1).padStart(2, "0"));
-  return months.filter(month => month >= firstMonth).map(month => {
+  return months.filter(month => month >= firstMonth || [...schedules.values()].some(schedule => {
+    const row = schedule.get(month);
+    return row && (row.paid > 0 || row.unpaid > 0);
+  })).map(month => {
     const range = getCycleForMonth(data.settings, month);
     const storageKey = regularCycleStart(data.settings, month);
     const override = overrides.get(storageKey);
-    const expectedIncome = override?.expectedIncome ?? plan.expectedIncome;
-    const actualIncome = data.transactions.filter((transaction) => transaction.type === "income" && transaction.categoryId === plan.incomeCategoryId && isDateInRange(transaction.date, range)).reduce((sum, transaction) => sum + transaction.amount, 0);
+    const cyclePlan = month >= firstMonth ? plan : undefined;
+    const expectedIncome = override?.expectedIncome ?? cyclePlan?.expectedIncome ?? 0;
+    const actualIncome = data.transactions.filter((transaction) => transaction.type === "income" && plan && transaction.categoryId === plan.incomeCategoryId && isDateInRange(transaction.date, range)).reduce((sum, transaction) => sum + transaction.amount, 0);
     const itemOverrides = new Map((override?.itemOverrides ?? []).map((item) => [item.itemId, item]));
-    const bills = plan.items.map((item) => {
+    const bills = (cyclePlan?.items ?? []).filter(item => !item.overrideOnly || itemOverrides.has(item.id)).map((item) => {
       const itemOverride = itemOverrides.get(item.id);
       return { item, amount: itemOverride?.isExcluded ? 0 : itemOverride?.amount ?? item.amount, isOverridden: Boolean(itemOverride) };
     });
     const debtPayments = data.debts.map((debt) => {
-      const plannedAmount = debtPlans.get(`${debt.id}:${storageKey}`) ?? 0;
-      const actualAmount = getDebtPaidInCycle(data, debt.id, range);
-      return { debt, plannedAmount, actualAmount, amount: actualAmount > 0 ? actualAmount : plannedAmount, source: actualAmount > 0 ? "actual" as const : "planned" as const };
+      const row = schedules.get(debt.id)?.get(month);
+      const actualAmount = row?.paid ?? 0;
+      const unpaidAmount = row?.unpaid ?? 0;
+      return { debt, plannedAmount: row?.target ?? 0, actualAmount, unpaidAmount, amount: actualAmount + unpaidAmount,
+        source: actualAmount > 0 ? "actual" as const : "planned" as const };
     }).filter((item) => item.amount > 0);
     const billTotal = bills.reduce((sum, item) => sum + item.amount, 0);
     const debtTotal = debtPayments.reduce((sum, item) => sum + item.amount, 0);
@@ -285,30 +344,23 @@ export function getContractExitProjection(data: FinanceData): ContractExitProjec
   const balances = getAccountBalances(data);
   const savingsNow = balances.filter((account) => account.type === "asset" && !account.isGroup && account.financialGroup === "savings").reduce((sum, account) => sum + account.currentBalance, 0);
   const debtState = new Map(data.debts.map((debt) => [debt.id, Math.max(0, balances.find((account) => account.id === debt.accountId)?.currentBalance ?? 0)]));
-  const debtPlans = new Map((data.debtPaymentPlans ?? []).map((item) => [`${item.debtId}:${item.cycleStartDate}`, item.amount]));
+  const schedules = new Map(data.debts.map(debt => [debt.id, getDebtSchedule(data, debt.id, debtState.get(debt.id) ?? 0, lastMonth)]));
   const salaryCategoryIds = new Set(data.categories.filter((category) => category.type === "income" && category.name.trim().toLocaleLowerCase() === "salary").map((category) => category.id));
   let savingsBalance = savingsNow;
   let bpjsBalance = plan.bpjsOpeningBalance;
   return months.map((month, index) => {
     const range = getCycleForMonth(data.settings, month);
-    const storageKey = regularCycleStart(data.settings, month);
     const actualSalary = data.transactions.filter((transaction) => transaction.type === "income" && salaryCategoryIds.has(transaction.categoryId ?? "") && isDateInRange(transaction.date, range)).reduce((sum, transaction) => sum + transaction.amount, 0);
-    const actualDebtPayment = data.transactions.filter((transaction) => transaction.type === "transfer" && Boolean(transaction.debtId) && isDateInRange(transaction.date, range));
     let debtPayment = 0;
     const debtBreakdown: ContractExitProjectionCycle["debtBreakdown"] = [];
     for (const debt of data.debts) {
       const outstanding = debtState.get(debt.id) ?? 0;
-      const paid = actualDebtPayment.filter((transaction) => transaction.debtId === debt.id).reduce((sum, transaction) => sum + transaction.amount, 0);
-      // Exit Plan only uses the explicit cycle-by-cycle payment plan. The
-      // optional monthly payment on Debt is a reminder, not a projection rule.
-      const planned = debtPlans.get(`${debt.id}:${storageKey}`) ?? 0;
-      // The account balance is already live, including real payments that were
-      // posted during this cycle. Count those payments in the cycle, but do not
-      // subtract them from the balance a second time. This also keeps a debt
-      // that was just paid off visible in its payoff cycle.
+      const row = schedules.get(debt.id)?.get(month);
+      const paid = row?.paid ?? 0;
       if (outstanding <= 0 && paid <= 0) continue;
-      const payment = paid > 0 ? paid : Math.min(outstanding, planned);
-      const afterPayment = paid > 0 ? outstanding : Math.max(0, outstanding - payment);
+      const unpaid = row?.unpaid ?? 0;
+      const payment = paid + unpaid;
+      const afterPayment = outstanding - unpaid;
       debtState.set(debt.id, afterPayment);
       debtPayment += payment;
       debtBreakdown.push({ debtId: debt.id, name: debt.providerName, payment, outstanding: afterPayment });
@@ -345,10 +397,12 @@ export function getDebtDashboardSummary(data: FinanceData): DebtDashboardSummary
   const payments = data.transactions.filter((transaction) => transaction.type === "transfer" && Boolean(transaction.debtId));
   const totalOutstanding = active.reduce((total, item) => total + item.outstanding, 0);
   const totalPaid = payments.reduce((total, transaction) => total + transaction.amount, 0);
-  const paidThisCycle = payments.filter((transaction) => isDateInRange(transaction.date, getFinancialPeriod(data.settings, data.referenceDate))).reduce((total, transaction) => total + transaction.amount, 0);
+  const cycle = getFinancialPeriod(data.settings, data.referenceDate);
+  const paidThisCycle = payments.filter((transaction) => isDateInRange(transaction.date, cycle)).reduce((total, transaction) => total + transaction.amount, 0);
   const nextDebt = active.filter((item) => item.debt.dueDate).sort((a, b) => (a.debt.dueDate ?? "").localeCompare(b.debt.dueDate ?? ""))[0];
   return {
     totalOutstanding,
+    remainingPlannedThisCycle: active.reduce((sum, item) => sum + (getDebtSchedule(data, item.debt.id, item.outstanding, cycle.month).get(cycle.month)?.unpaid ?? 0), 0),
     totalMonthlyPayment: active.reduce((total, item) => total + (item.debt.monthlyPayment ?? 0), 0),
     activeDebtCount: active.length,
     paidThisCycle,

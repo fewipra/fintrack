@@ -4,7 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import type { FinanceData } from "../src/lib/finance/types";
-import { getPeriodSummary } from "../src/lib/finance/calculations";
+import { getFinancialPeriod, getFinancialPlanCycleSummaries, getContractExitProjection, getPeriodSummary, getSuggestedDebtPayment, regularCycleStart, shiftCycleMonth } from "../src/lib/finance/calculations";
 import { SupabaseFinanceRepository } from "../src/lib/finance/supabase-repository";
 
 test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async (t) => {
@@ -18,9 +18,6 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
     "create function auth.uid() returns uuid language sql stable as $$ select nullif(auth.jwt()->>'sub','')::uuid $$;",
   ].join("\n"));
   const migrationDirectory = new URL("../supabase/migrations/", import.meta.url);
-  for (const migration of (await readdir(migrationDirectory)).filter((file) => file.endsWith(".sql")).sort()) {
-    await db.exec(await readFile(new URL(migration, migrationDirectory), "utf8"));
-  }
   const user = randomUUID(), session = randomUUID(), other = randomUUID(), otherSession = randomUUID();
   await db.query("insert into auth.users(id,email) values($1,'one@fintrack.dev'),($2,'two@fintrack.dev')", [user,other]);
   await db.query("insert into auth.sessions(id,user_id) values($1,$2),($3,$4)",[session,user,otherSession,other]);
@@ -36,6 +33,36 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
     (await db.query<{value: {result: {id: string}; data: FinanceData}}>("select public.fintrack_assets_mutate($1,$2,$3,$4) value",[action,id,JSON.stringify(draft),request])).rows[0].value;
   const mutateFinancialPlan = async (action: string, draft: unknown = {}, id: string | null = null, request: string = randomUUID()) =>
     (await db.query<{value: {result: {id: string}; data: FinanceData}}>("select public.fintrack_financial_plan_mutate($1,$2,$3,$4) value",[action,id,JSON.stringify(draft),request])).rows[0].value;
+  const legacyUser = randomUUID(), legacySession = randomUUID();
+  for (const migration of (await readdir(migrationDirectory)).filter(file => file.endsWith(".sql")).sort()) {
+    if (migration === "202611280001_annual_plans_debt_schedule.sql") {
+      await db.query("insert into auth.users(id,email) values($1,'legacy@fintrack.dev')", [legacyUser]);
+      await db.query("insert into auth.sessions(id,user_id) values($1,$2)", [legacySession, legacyUser]);
+      await login(legacyUser, legacySession);
+      await db.query("select public.bootstrap_fintrack('Asia/Makassar')");
+      await mutate("updateFinanceSettings", { cycleMode:"pay_cycle", payday:1 });
+      const category = (await workspace()).categories.find(c => c.type === "income")!;
+      const saved = await mutateFinancialPlan("saveFinancialPlan", { startCycleDate:"2027-01-01", endCycleDate:"2027-12-01", expectedIncome:8_000_000, incomeCategoryId:category.id, items:[{name:"Rent",amount:400_000}] });
+      await mutateFinancialPlan("setFinancialPlanCycleOverride", { cycleStartDate:"2027-12-31", expectedIncome:9_000_000, itemOverrides:[{itemId:saved.data.financialPlan!.items[0].id,amount:500_000,isExcluded:false}] });
+      await db.exec("reset role");
+    }
+    await db.exec(await readFile(new URL(migration, migrationDirectory), "utf8"));
+  }
+  await t.test("migrates a populated single template and its explicit January override across the year boundary", async () => {
+    await login(legacyUser, legacySession);
+    const legacy = await workspace();
+    assert.deepEqual(legacy.financialPlans?.map(plan => [plan.year,plan.expectedIncome]), [[2027,8_000_000],[2028,0]]);
+    const [jan,feb] = getFinancialPlanCycleSummaries(legacy,2028);
+    assert.equal(jan.storageKey,"2027-12-31");
+    assert.equal(jan.expectedIncome,9_000_000);
+    assert.deepEqual(jan.bills.map(b => [b.item.name,b.amount]), [["Rent",500_000]]);
+    assert.equal(feb.bills.length,0);
+    assert.equal(feb.expectedIncome,0);
+    assert.equal(getFinancialPlanCycleSummaries(legacy,2027)[0].billTotal,400_000);
+    assert.equal(legacy.transactions.length,0);
+    await login();
+    assert.equal((await db.query("select * from public.financial_plans")).rows.length,0);
+  });
   await login();
   await db.query("select public.bootstrap_fintrack('Asia/Makassar')");
   let data = await workspace();
@@ -197,9 +224,51 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
     await adjust("2027-01",null);
     await adjust("2026-12",null);
     assert.deepEqual((await workspace()).settings.cycleStarts,{});
+    await mutateFinancialPlan("saveFinancialPlan",{year:2027,startCycleDate:"2027-01-25",endCycleDate:"2027-12-24",incomeCategoryId:salary.id,expectedIncome:0,items:[]});
     const future = await mutateFinancialPlan("setFinancialPlanCycleOverride",{cycleStartDate:"2027-01-25",expectedIncome:7000000,itemOverrides:[]});
-    assert.equal(future.data.financialPlan?.cycleOverrides.at(-1)?.expectedIncome,7000000);
+    assert.equal(future.data.financialPlans?.find(p=>p.year===2027)?.cycleOverrides[0].expectedIncome,7000000);
     assert.deepEqual((await workspace()).transactions,before);
+  });
+  await t.test("replace A/B/C with A/B atomically, reject stale devices, invalid balances and foreign debts", async () => {
+    const create=await mutate("createDebt",{type:"personal_loan",providerName:"Schedule test",openingBalance:700000});
+    const debtId=create.result.id;
+    const startMonth=getFinancialPeriod(create.data.settings,create.data.referenceDate).month;
+    const save=(amounts:number[],previous:unknown[],req=randomUUID())=>db.query("select public.replace_debt_schedule('replaceDebtSchedule',null,$1,$2)",[JSON.stringify({debtId,startMonth,expectedBalance:700000,amounts,previous}),req]);
+    const get=async()=>(await workspace()).debtPaymentPlans!.filter(r=>r.debtId===debtId);
+    await save([300000,200000,200000],[]);
+    const initial=await get();
+    assert.equal(initial[2].cycleStartDate,regularCycleStart(create.data.settings,shiftCycleMonth(startMonth,2)));
+    const req=randomUUID();
+    await save([300000,400000],initial,req);
+    await save([300000,400000],initial,req);
+    await assert.rejects(save([300000,200000,200000],initial),/changed/);
+    assert.deepEqual((await get()).map(r=>r.amount),[300000,400000]);
+    await assert.rejects(save([300000,100000],await get()),/must equal/);
+    assert.equal((await get()).length,2);
+    assert.equal((await workspace()).transactions.length,create.data.transactions.length);
+    const loaded = await workspace();
+    loaded.contractExitPlan = {contractEndDate:regularCycleStart(loaded.settings,shiftCycleMonth(startMonth,2)), expectedSalary:0,expectedSaving:0,bpjsOpeningBalance:0,bpjsContribution:0};
+    const monthly = (offset:number) => {
+      const month = shiftCycleMonth(startMonth,offset);
+      const key = regularCycleStart(loaded.settings,month);
+      const cycle = getFinancialPlanCycleSummaries(loaded,Number(month.slice(0,4))).find(row=>row.storageKey===key)!;
+      return [getSuggestedDebtPayment(loaded,debtId,key,700_000), cycle.debtPayments.find(row=>row.debt.id===debtId)?.amount ?? 0];
+    };
+    assert.deepEqual([monthly(0),monthly(1),monthly(2)],[[300000,300000],[400000,400000],[0,0]]);
+    assert.equal(getContractExitProjection(loaded)[2].debtBreakdown.some(row=>row.debtId===debtId && row.payment>0),false);
+    const paid = await mutate("payDebt",{debtId,fromAccountId:main.id,amount:100_000,date:loaded.referenceDate});
+    assert.equal(getSuggestedDebtPayment(paid.data,debtId,loaded.referenceDate!,600_000),200_000);
+    await assert.rejects(save([300000,400000],await get()),/changed/);
+    await db.query("select public.replace_debt_schedule('replaceDebtSchedule',null,$1,$2)", [
+      JSON.stringify({debtId,startMonth,expectedBalance:600000,amounts:[300000,400000],previous:await get()}),randomUUID(),
+    ]);
+    const afterPartial = await workspace();
+    assert.deepEqual(afterPartial.transactions,paid.data.transactions);
+    const restored = await mutate("deleteTransaction",{},paid.result.id);
+    assert.equal(getSuggestedDebtPayment(restored.data,debtId,loaded.referenceDate!,700_000),300_000);
+    await login(other,otherSession);
+    await assert.rejects(save([700000],[]),/Debt not found/);
+    await login();
   });
   await t.test("a lost response can be retried without duplicating a committed transaction", async () => {
     let dropResponse = true;

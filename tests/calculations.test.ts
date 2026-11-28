@@ -1,7 +1,7 @@
 import { getWeeklyExpenses } from "../src/lib/finance/weeks";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cloneInitialFinanceData, getDailyExpenses, getContractExitProjection, getCycleNavigation, getExitPlanProjection, getFinancialPlanCycleSummaries, getFinancialPeriod, getSuggestedDebtPayment, getPeriodSummary } from "../src/lib/finance/calculations";
+import { cloneInitialFinanceData, getDailyExpenses, getDebtSchedule, getContractExitProjection, getCycleNavigation, getExitPlanProjection, getFinancialPlanCycleSummaries, getFinancialPeriod, getSuggestedDebtPayment, getPeriodSummary } from "../src/lib/finance/calculations";
 import { createRequestId } from "../src/lib/id";
 import { formatIdr } from "../src/lib/finance/format";
 import { postTransaction, TransactionValidationError } from "../src/lib/finance/posting";
@@ -48,6 +48,7 @@ test("early payday moves the shared boundary, while plan and debt records retain
   data.transactions = ["22","23","24"].map(day => ({id:day,date:"2026-12-"+day,type:"income",categoryId:"salary",amount:100,entries:[],accountLabel:"Main"}));
   data.financialPlan = {startCycleDate:"2026-11-25",endCycleDate:"2026-12-25",incomeCategoryId:"salary",expectedIncome:500,items:[],cycleOverrides:[{cycleStartDate:"2026-12-25",expectedIncome:600,itemOverrides:[]}]};
   data.debts = [{id:"loan",accountId:"loan-account",providerName:"Test",type:"personal_loan"}];
+  data.accounts.push({id:"loan-account",name:"Loan",type:"liability",subtype:"personal_loan",openingBalance:50,icon:"bank-card",color:"rose"});
   data.debtPaymentPlans = [{debtId:"loan",cycleStartDate:"2026-12-25",amount:50}];
   const {range,previousRange,nextRange} = getCycleNavigation(data,"2026-12");
   assert.equal(range.startDate,"2026-12-23");
@@ -61,7 +62,7 @@ test("early payday moves the shared boundary, while plan and debt records retain
   assert.equal(december.debtTotal,50);
   const followingYear = getFinancialPlanCycleSummaries(data,2027);
   assert.equal(followingYear.length,12);
-  assert.equal(followingYear[0].income,500);
+  assert.equal(followingYear[0].income,0);
   assert.equal(getPeriodSummary(data,nextRange).incomeTotal,0);
   data.settings.cycleStarts = {};
   assert.equal(getCycleNavigation(data,"2026-12").range.startDate,"2026-12-25");
@@ -161,7 +162,7 @@ test("Contract Exit Plan counts a debt paid off in the current cycle once, then 
   assert.deepEqual(projection[0].debtBreakdown,[{debtId:"panic",name:"Panic Attack",payment:400_000,outstanding:0}]);
   assert.equal(projection[1].debtBreakdown.length,0);
 });
-test("Financial Plan replaces salary and debt forecasts with actual transactions in their cycle", () => {
+test("Financial Plan replaces salary, includes the current unpaid target, and caps future payments", () => {
   const data=cloneInitialFinanceData();
   data.referenceDate="2026-11-09";
   data.settings={cycleMode:"pay_cycle",payday:25,isConfigured:true};
@@ -173,11 +174,11 @@ test("Financial Plan replaces salary and debt forecasts with actual transactions
   const cycles=getFinancialPlanCycleSummaries(data);
   assert.equal(cycles[0].income,8_000_000);
   assert.equal(cycles[0].incomeSource,"actual");
-  assert.equal(cycles[0].debtTotal,400_000);
-  assert.equal(cycles[0].remaining,6_100_000);
+  assert.equal(cycles[0].debtTotal,700_000);
+  assert.equal(cycles[0].remaining,5_800_000);
   assert.equal(cycles[1].income,6_500_000);
   assert.equal(cycles[1].bills[0].amount,1_600_000);
-  assert.equal(cycles[1].debtTotal,500_000);
+  assert.equal(cycles[1].debtTotal,300_000);
 });
 test("Contract ending before payday uses that month's final payday, not the following month", () => {
   const data=cloneInitialFinanceData();
@@ -258,4 +259,50 @@ test("six-week windows cross years without overlap and stop at the earliest expe
   assert.equal(oldest.currentPage, 1);
   assert.equal(oldest.lastPage, 1);
   assert.equal(getWeeklyExpenses([], null, today, 0).hasExpenses, false);
+});
+
+test("shortfalls roll only after close, preserve B/C, split at the last installment and recompute after late edits", () => {
+  const data = cloneInitialFinanceData();
+  data.settings = {cycleMode:"pay_cycle",payday:25,isConfigured:true,cycleStarts:{"2026-12":"2026-12-23"}};
+  data.debtPaymentPlans = ["2026-11-25","2026-12-25","2027-01-25"].map((cycleStartDate,i)=>({debtId:"L",cycleStartDate,amount:i===0?400_000:200_000}));
+  const payment = {id:"p",debtId:"L",type:"transfer" as const,date:"2026-12-22",amount:50_000,accountLabel:"Bank",entries:[]};
+  data.transactions=[payment];
+  data.referenceDate="2026-12-22";
+  assert.equal(getSuggestedDebtPayment(data,"L",data.referenceDate,750_000),350_000);
+  assert.equal(getDebtSchedule(data,"L",750_000).has("2027-02"),false);
+  data.referenceDate="2026-12-23";
+  const remaining = (balance:number) => [...getDebtSchedule(data,"L",balance).values()].map(row=>row.unpaid);
+  assert.deepEqual(remaining(750_000),[0,200_000,200_000,200_000,150_000]);
+  data.referenceDate="2027-01-25";
+  assert.deepEqual(remaining(750_000),[0,0,200_000,200_000,150_000,200_000]);
+  // D was generated at 200k and E at 150k. A partial payment in D leaves E at 150k.
+  data.transactions=[payment, ...["2026-12-25","2027-01-25","2027-02-25"].map((date,i)=>({...payment,id:"tail-"+i,date,amount:i===2?50_000:200_000}))];
+  data.referenceDate="2027-03-25";
+  const tail=getDebtSchedule(data,"L",300_000);
+  assert.equal(tail.get("2027-03")?.unpaid,150_000);
+  assert.equal(tail.get("2027-04")?.unpaid,150_000);
+  data.referenceDate="2026-12-23";
+  data.transactions=[{...payment,amount:450_000}];
+  assert.deepEqual(remaining(350_000),[0,200_000,150_000]);
+  data.transactions=[];
+  assert.deepEqual(remaining(800_000),[0,200_000,200_000,200_000,200_000]);
+  data.transactions=[{...payment,amount:400_000}];
+  assert.deepEqual(remaining(400_000),[0,200_000,200_000]);
+  assert.deepEqual(remaining(400_000),remaining(400_000));
+});
+
+test("a January cycle beginning in December uses the new annual template or zero alongside cross-year debt", () => {
+  const data=cloneInitialFinanceData();
+  data.settings={cycleMode:"pay_cycle",payday:1,isConfigured:true,cycleStarts:{"2027-01":"2026-12-30"}};
+  data.referenceDate="2026-12-30";
+  data.accounts.push({id:"liability",name:"Loan",type:"liability",subtype:"personal_loan",openingBalance:200000,icon:"bank-card",color:"rose"});
+  data.debts=[{id:"L",accountId:"liability",providerName:"Loan",type:"personal_loan"}];
+  data.debtPaymentPlans=[{debtId:"L",cycleStartDate:"2027-01-01",amount:200000}];
+  const plan={year:2026,startCycleDate:"2026-01-01",endCycleDate:"2026-12-01",incomeCategoryId:"salary",expectedIncome:8000000,items:[{id:"a",name:"Rent",amount:100,sortOrder:1}],cycleOverrides:[]};
+  data.financialPlans=[plan];
+  let jan=getFinancialPlanCycleSummaries(data,2027)[0];
+  assert.equal(jan.expectedIncome,0); assert.equal(jan.bills.length,0); assert.equal(jan.debtTotal,200000);
+  data.financialPlans.push({...plan,year:2027,startCycleDate:"2027-01-01",endCycleDate:"2027-12-01",expectedIncome:9000000,items:[]});
+  jan=getFinancialPlanCycleSummaries(data,2027)[0];
+  assert.equal(jan.expectedIncome,9000000); assert.equal(getFinancialPlanCycleSummaries(data,2026)[0].expectedIncome,8000000);
 });

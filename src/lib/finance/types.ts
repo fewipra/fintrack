@@ -130,6 +130,7 @@ export type DebtGroupSummary = { type: DebtType; debts: Debt[]; debtCount: numbe
 export type DebtDashboardSummary = {
   totalOutstanding: number;
   totalMonthlyPayment: number;
+  remainingPlannedThisCycle: number;
   activeDebtCount: number;
   paidThisCycle: number;
   payoffProgress: number;
@@ -177,12 +178,16 @@ export type ContractExitPlan = {
   bpjsContribution: number;
 };
 export type ContractExitPlanDraft = ContractExitPlan;
-/** An override only changes a single planned debt payment; monthlyPayment remains the default. */
+export type DebtScheduleDraft = {
+  debtId: string; startMonth: string; expectedBalance: number;
+  previous: DebtPaymentPlan[]; amounts: number[];
+};
 export type DebtPaymentPlan = { debtId: string; cycleStartDate: string; amount: number };
-export type FinancialPlanItem = { id: string; name: string; amount: number; sortOrder: number };
+export type FinancialPlanItem = { id: string; name: string; amount: number; sortOrder: number; overrideOnly?: boolean };
 export type FinancialPlanItemOverride = { itemId: string; amount?: number; isExcluded?: boolean };
 export type FinancialPlanCycleOverride = { cycleStartDate: string; expectedIncome?: number; itemOverrides: FinancialPlanItemOverride[] };
 export type FinancialPlan = {
+  year?: number;
   startCycleDate: string;
   endCycleDate: string;
   incomeCategoryId: string;
@@ -201,7 +206,7 @@ export type FinancialPlanCycleSummary = {
   incomeSource: "expected" | "actual";
   bills: Array<{ item: FinancialPlanItem; amount: number; isOverridden: boolean }>;
   billTotal: number;
-  debtPayments: Array<{ debt: Debt; plannedAmount: number; actualAmount: number; amount: number; source: "planned" | "actual" }>;
+  debtPayments: Array<{ debt: Debt; plannedAmount: number; actualAmount: number; unpaidAmount: number; amount: number; source: "planned" | "actual" }>;
   debtTotal: number;
   outgoingTotal: number;
   remaining: number;
@@ -228,7 +233,7 @@ export type PersonalAssetSummary = {
   physicalAssetTotal: number;
   liquidationCoverage: number;
 };
-export type FinanceData = { accounts: Account[]; categories: Category[]; budgets: Budget[]; budgetCycle: BudgetCycle; budgetReallocations: BudgetReallocation[]; debts: Debt[]; transactions: FinancialTransaction[]; personalAssets: PersonalAsset[]; exitPlan?: ExitPlan; contractExitPlan?: ContractExitPlan; debtPaymentPlans?: DebtPaymentPlan[]; financialPlan?: FinancialPlan; settings: FinanceSettings; referenceDate?: string };
+export type FinanceData = { accounts: Account[]; categories: Category[]; budgets: Budget[]; budgetCycle: BudgetCycle; budgetReallocations: BudgetReallocation[]; debts: Debt[]; transactions: FinancialTransaction[]; personalAssets: PersonalAsset[]; exitPlan?: ExitPlan; contractExitPlan?: ContractExitPlan; debtPaymentPlans?: DebtPaymentPlan[]; financialPlan?: FinancialPlan; financialPlans?: FinancialPlan[]; settings: FinanceSettings; referenceDate?: string };
 export type AccountWithBalance = Account & { currentBalance: number };
 export type EnrichedTransaction = FinancialTransaction & { category?: Category };
 export type BudgetSummary = Budget & { category: Category; initialAllocatedAmount: number; spentAmount: number; remainingAmount: number; isUnbudgeted: boolean };

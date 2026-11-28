@@ -7,6 +7,12 @@ import type { AppLocale, ThemePreference, UserPreferences } from "@/lib/preferen
 
 export type { AppLocale, ThemePreference, UserPreferences } from "@/lib/preferences-data";
 const exactIndonesian: Record<string, string> = {
+  "Still planned this cycle": "Sisa rencana bayar siklus ini",
+  "Plan recurring bills and debt payments for each pay cycle. Each year has its own salary and bills.": "Atur tagihan rutin dan pembayaran utang per siklus gaji. Setiap tahun memiliki target gaji dan daftar kebutuhan sendiri.",
+  "Set the salary and recurring bills for this year.": "Atur target gaji dan tagihan rutin untuk tahun ini.",
+  "This template applies only to the selected year.": "Pengaturan ini berlaku untuk tahun yang dipilih.",
+  "Debt payments show the amount paid and the amount still planned.": "Rincian pembayaran utang memisahkan nominal yang sudah dibayar dan yang masih direncanakan.",
+  "Schedule or balance changed. Reopen the schedule to review it.": "Jadwal atau saldo sudah berubah. Buka kembali jadwal untuk melihat data terbaru.",
   "Your template repeats every pay cycle.": "Templat Anda berulang setiap siklus gajian.",
   "Set your expected salary and recurring bills once. Your template repeats every pay cycle.": "Atur perkiraan gaji dan tagihan rutin sekali. Templat Anda berulang setiap siklus gajian.",
   "Choose an earlier start between the adjacent cycle starts.": "Pilih tanggal yang lebih awal dan berada di antara awal kedua siklus di sebelahnya.",
