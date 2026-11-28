@@ -40,7 +40,7 @@ export function WelcomeCarousel() {
   }, []);
   return <main className="relative isolate min-h-dvh overflow-hidden bg-[#003f38] text-white">
     <div className="welcome-glow welcome-glow-top" /><div className="welcome-glow welcome-glow-bottom" /><div className="welcome-orb welcome-orb-one" />
-    <div className="relative mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6 sm:px-10 sm:py-10">
+    <div className="ios-welcome-safe relative mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] sm:px-10 sm:py-10">
       <header className="flex items-center gap-2.5"><span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-400 text-emerald-950"><ChartNoAxesCombined size={24} /></span><span className="text-xl font-extrabold tracking-tight">FinTrack</span></header>
       <section aria-roledescription="carousel" aria-label="Discover FinTrack" tabIndex={0} className="my-auto min-w-0 py-7 outline-none"
         onPointerEnter={() => { if (canHover) setPaused(true); }} onPointerLeave={() => { if (canHover) setPaused(false); }} onFocus={() => setPaused(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPaused(false); }}

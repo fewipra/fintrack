@@ -11,10 +11,17 @@
 }
 
 * { box-sizing: border-box; }
-html { background: var(--background); }
-body { min-height: 100dvh; background: var(--background); color: var(--foreground); font-family: Arial, Helvetica, sans-serif; }
+html, body { min-height: 100%; background: var(--background); }
+body { min-height: 100dvh; color: var(--foreground); font-family: Arial, Helvetica, sans-serif; }
 button, input, select, textarea { font-family: inherit; }
 ::selection { background: #a7f3d0; color: #064e3b; }
+
+/* Capacitor's remote WebView does not always expose safe-area env variables
+   during its first layout. These fallbacks only apply to the signed iOS app;
+   regular browser layouts keep their existing spacing. */
+html[data-native-ios="true"] .ios-safe-top { padding-top: max(2.75rem, env(safe-area-inset-top)); }
+html[data-native-ios="true"] .ios-auth-safe { padding-top: max(4rem, calc(env(safe-area-inset-top) + 1.25rem)); }
+html[data-native-ios="true"] .ios-welcome-safe { padding-top: max(4.25rem, calc(env(safe-area-inset-top) + 1.5rem)); }
 
 /* The existing component library is light-first. These shared semantic overrides
    keep every current screen readable while individual components retain the same

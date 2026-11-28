@@ -47,7 +47,7 @@ function ShellContent({ children }: { children: React.ReactNode }) {
   if (authStatus === "error") return <ConnectionProblem message={authError ?? "Could not restore your session."} onRetry={() => { void refreshUser().catch(() => undefined); }} />;
   if (authStatus === "loading" || !user || status === "loading") return <LoadingSession />;
   if (status === "error") return <ConnectionProblem message={error ?? "Could not load your workspace."} onRetry={() => { void refresh(); }} />;
-  if (pathname === "/setup") return <main className="min-h-dvh min-w-0 bg-[#f8faf9]">{children}</main>;
+  if (pathname === "/setup") return <main className="ios-safe-top min-h-dvh min-w-0 bg-[#f8faf9] pt-[env(safe-area-inset-top)]">{children}</main>;
   if (!user.onboarding.completed) return <LoadingSession />;
   async function logout() {
     try { await signOut(); router.replace("/"); router.refresh(); }
@@ -77,7 +77,7 @@ function ShellContent({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      <main className="min-h-dvh min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pl-72 lg:pb-0">{(error || signOutError) && <p role="alert" className="bg-amber-50 px-5 py-3 text-sm text-amber-900">{error ?? signOutError}</p>}{children}</main>
+      <main className="ios-safe-top min-h-dvh min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-[env(safe-area-inset-top)] lg:pl-72 lg:pb-0 lg:pt-0">{(error || signOutError) && <p role="alert" className="bg-amber-50 px-5 py-3 text-sm text-amber-900">{error ?? signOutError}</p>}{children}</main>
 
       <nav data-product-tour="navigation" className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-100 bg-white/95 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur lg:hidden" aria-label="Main navigation">
         <div className="mx-auto grid max-w-md grid-cols-5 items-end">

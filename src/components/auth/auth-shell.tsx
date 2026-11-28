@@ -5,8 +5,8 @@ import { FinTrackMark } from "@/components/fintrack-mark";
 
 export function AuthShell({ children, eyebrow, title, description }: { children: React.ReactNode; eyebrow: string; title: string; description: string }) {
   return (
-    <main className="min-h-dvh bg-[#f7faf8] px-5 py-5 sm:px-8 sm:py-8">
-      <div className="mx-auto grid min-h-[calc(100dvh-2.5rem)] max-w-6xl overflow-hidden rounded-[2rem] bg-white shadow-[0_18px_60px_-28px_rgba(11,70,45,0.2)] sm:min-h-[calc(100dvh-4rem)] lg:grid-cols-[0.95fr_1.05fr]">
+    <main className="ios-auth-safe min-h-dvh bg-[#f7faf8] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-8 sm:py-8">
+      <div className="mx-auto grid min-h-[calc(100dvh-2.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-w-6xl overflow-hidden rounded-[2rem] bg-white shadow-[0_18px_60px_-28px_rgba(11,70,45,0.2)] sm:min-h-[calc(100dvh-4rem)] lg:grid-cols-[0.95fr_1.05fr]">
         <section className="relative hidden overflow-hidden bg-emerald-800 p-12 text-white lg:flex lg:flex-col">
           <div className="relative z-10"><FinTrackMark dark /></div>
           <div className="relative z-10 my-auto max-w-sm">
