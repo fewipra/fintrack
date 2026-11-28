@@ -1,34 +1,50 @@
 -- Year is the nominal payday month, even when payday falls in December for January.
 begin;
-create function private.plan_month(d date, pay integer) returns date
+create or replace function private.plan_month(d date, pay integer) returns date
 language sql immutable strict set search_path='' as $$
   select case when private.regular_pay_cycle_start((m + interval '1 month')::date,pay) <= d then (m + interval '1 month')::date
     when private.regular_pay_cycle_start(m,pay) > d then (m - interval '1 month')::date else m end
   from (select date_trunc('month',d)::date m) x;
 $$;
-create function private.effective_pay_start(u uuid,m date,pay integer) returns date
+create or replace function private.effective_pay_start(u uuid,m date,pay integer) returns date
 language sql stable set search_path='' as $$
   select coalesce((select effective_start from public.pay_cycle_adjustments where user_id=u and nominal_month=m and payday=pay),private.regular_pay_cycle_start(m,pay));
 $$;
 
-alter table public.financial_plans add column plan_year integer check(plan_year between 1 and 9999);
-alter table public.financial_plan_items add column plan_year integer, add column override_only boolean not null default false;
-alter table public.financial_plan_cycle_overrides add column plan_year integer;
+alter table public.financial_plans add column if not exists plan_year integer check(plan_year between 1 and 9999);
+alter table public.financial_plan_items add column if not exists plan_year integer, add column if not exists override_only boolean not null default false;
+alter table public.financial_plan_cycle_overrides add column if not exists plan_year integer;
 update public.financial_plans p set plan_year=extract(year from private.plan_month(p.start_cycle_date,coalesce(s.payday,25)))
-from public.finance_settings s where s.user_id=p.user_id;
-update public.financial_plan_items i set plan_year=p.plan_year from public.financial_plans p where p.user_id=i.user_id;
+from public.finance_settings s where s.user_id=p.user_id and p.plan_year is null;
+-- A legacy item belongs to the user's single original plan. A scalar lookup also
+-- prevents choosing an arbitrary year if an inconsistent installation is encountered.
+update public.financial_plan_items i
+set plan_year=(select p.plan_year from public.financial_plans p where p.user_id=i.user_id)
+where i.plan_year is null;
 update public.financial_plan_cycle_overrides o set plan_year=extract(year from private.plan_month(o.cycle_start_date,coalesce(s.payday,25)))
-from public.finance_settings s where s.user_id=o.user_id;
-alter table public.financial_plan_items drop constraint financial_plan_items_user_id_fkey, alter column plan_year set not null;
-alter table public.financial_plan_cycle_overrides drop constraint financial_plan_cycle_overrides_user_id_fkey, alter column plan_year set not null;
-alter table public.financial_plans drop constraint financial_plans_pkey, add primary key(user_id,plan_year);
+from public.finance_settings s where s.user_id=o.user_id and o.plan_year is null;
+alter table public.financial_plan_items drop constraint if exists financial_plan_items_user_id_fkey, alter column plan_year set not null;
+alter table public.financial_plan_cycle_overrides drop constraint if exists financial_plan_cycle_overrides_user_id_fkey, alter column plan_year set not null;
+do $$
+begin
+  if exists (select 1 from pg_constraint where conrelid='public.financial_plans'::regclass
+             and contype='p' and conkey=array[(select attnum from pg_attribute
+               where attrelid='public.financial_plans'::regclass and attname='user_id')]) then
+    alter table public.financial_plans drop constraint financial_plans_pkey;
+  end if;
+  if not exists (select 1 from pg_constraint where conrelid='public.financial_plans'::regclass and contype='p') then
+    alter table public.financial_plans add primary key(user_id,plan_year);
+  end if;
+end;
+$$;
 
 -- Preserve explicit overrides outside the template's original year without carrying its recurring bills.
 insert into public.financial_plans(user_id,plan_year,start_cycle_date,end_cycle_date,income_category_id,expected_income)
 select distinct o.user_id,o.plan_year,private.regular_pay_cycle_start(make_date(o.plan_year,1,1),coalesce(s.payday,25)),
  private.regular_pay_cycle_start(make_date(o.plan_year,12,1),coalesce(s.payday,25)),p.income_category_id,0
 from public.financial_plan_cycle_overrides o join public.financial_plans p using(user_id)
-join public.finance_settings s using(user_id) where o.plan_year<>p.plan_year;
+join public.finance_settings s using(user_id) where o.plan_year<>p.plan_year
+and not exists (select 1 from public.financial_plans dest where dest.user_id=o.user_id and dest.plan_year=o.plan_year);
 -- Assign one new item per original item and destination year, shared by every override in that year.
 with destination_items as (
   select distinct i.id as old_id, i.user_id, o.plan_year, i.name, i.sort_order
@@ -49,8 +65,20 @@ from item_map m
 join inserted_items n on n.id=m.new_id
 join public.financial_plan_cycle_overrides o on o.user_id=m.user_id and o.plan_year=m.plan_year
 where io.user_id=m.user_id and io.item_id=m.old_id and io.cycle_start_date=o.cycle_start_date;
-alter table public.financial_plan_items add foreign key(user_id,plan_year) references public.financial_plans on delete cascade;
-alter table public.financial_plan_cycle_overrides add foreign key(user_id,plan_year) references public.financial_plans on delete cascade;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conrelid='public.financial_plan_items'::regclass
+                 and conname='financial_plan_items_user_id_plan_year_fkey') then
+    alter table public.financial_plan_items add constraint financial_plan_items_user_id_plan_year_fkey
+      foreign key(user_id,plan_year) references public.financial_plans(user_id,plan_year) on delete cascade;
+  end if;
+  if not exists (select 1 from pg_constraint where conrelid='public.financial_plan_cycle_overrides'::regclass
+                 and conname='financial_plan_cycle_overrides_user_id_plan_year_fkey') then
+    alter table public.financial_plan_cycle_overrides add constraint financial_plan_cycle_overrides_user_id_plan_year_fkey
+      foreign key(user_id,plan_year) references public.financial_plans(user_id,plan_year) on delete cascade;
+  end if;
+end;
+$$;
 
 create or replace function public.get_finance_data() returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
@@ -139,7 +167,7 @@ $$;
 revoke all on function public.fintrack_financial_plan_mutate(text,uuid,jsonb,uuid) from public,anon;
 grant execute on function public.fintrack_financial_plan_mutate(text,uuid,jsonb,uuid) to authenticated;
 
-create function public.replace_debt_schedule(p_action text, p_id uuid, p_draft jsonb, p_request_id uuid) returns jsonb
+create or replace function public.replace_debt_schedule(p_action text, p_id uuid, p_draft jsonb, p_request_id uuid) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare
  u uuid:=private.require_user(); debt uuid:=(p_draft->>'debtId')::uuid; balance numeric; pay integer; today date;
@@ -187,16 +215,23 @@ $$;
 revoke all on function public.replace_debt_schedule(text,uuid,jsonb,uuid) from public,anon;
 grant execute on function public.replace_debt_schedule(text,uuid,jsonb,uuid) to authenticated;
 -- A distinct endpoint keeps newer clients from overwriting a single legacy template before migration.
-create function public.fintrack_annual_plan_mutate(p_action text,p_id uuid,p_draft jsonb,p_request_id uuid) returns jsonb
+create or replace function public.fintrack_annual_plan_mutate(p_action text,p_id uuid,p_draft jsonb,p_request_id uuid) returns jsonb
 language sql security invoker set search_path='' as $$
  select public.fintrack_financial_plan_mutate(p_action,p_id,p_draft,p_request_id);
 $$;
 revoke all on function public.fintrack_annual_plan_mutate(text,uuid,jsonb,uuid) from public,anon;
 grant execute on function public.fintrack_annual_plan_mutate(text,uuid,jsonb,uuid) to authenticated;
 
-alter function public.fintrack_contract_exit_mutate(text,uuid,jsonb,uuid) set schema private;
+-- Move the original implementation once. On a retry the public name may already be the wrapper.
+do $$
+begin
+  if to_regprocedure('private.fintrack_contract_exit_mutate(text,uuid,jsonb,uuid)') is null then
+    alter function public.fintrack_contract_exit_mutate(text,uuid,jsonb,uuid) set schema private;
+  end if;
+end;
+$$;
 revoke all on function private.fintrack_contract_exit_mutate(text,uuid,jsonb,uuid) from public,anon,authenticated;
-create function public.fintrack_contract_exit_mutate(p_action text,p_id uuid default null,p_draft jsonb default '{}',p_request_id uuid default gen_random_uuid()) returns jsonb
+create or replace function public.fintrack_contract_exit_mutate(p_action text,p_id uuid default null,p_draft jsonb default '{}',p_request_id uuid default gen_random_uuid()) returns jsonb
 language plpgsql security definer set search_path='' as $$
 begin
  if p_action='saveDebtPaymentPlan' then raise exception 'Refresh FinTrack and save the full debt schedule.'; end if;

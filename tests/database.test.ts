@@ -34,8 +34,10 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
   const mutateFinancialPlan = async (action: string, draft: unknown = {}, id: string | null = null, request: string = randomUUID()) =>
     (await db.query<{value: {result: {id: string}; data: FinanceData}}>("select public.fintrack_financial_plan_mutate($1,$2,$3,$4) value",[action,id,JSON.stringify(draft),request])).rows[0].value;
   const legacyUser = randomUUID(), legacySession = randomUUID();
+  const annualMigration = "202611280001_annual_plans_debt_schedule.sql";
   for (const migration of (await readdir(migrationDirectory)).filter(file => file.endsWith(".sql")).sort()) {
-    if (migration === "202611280001_annual_plans_debt_schedule.sql") {
+    const sql = await readFile(new URL(migration, migrationDirectory), "utf8");
+    if (migration === annualMigration) {
       await db.query("insert into auth.users(id,email) values($1,'legacy@fintrack.dev')", [legacyUser]);
       await db.query("insert into auth.sessions(id,user_id) values($1,$2)", [legacySession, legacyUser]);
       await login(legacyUser, legacySession);
@@ -46,8 +48,17 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
       await mutateFinancialPlan("setFinancialPlanCycleOverride", { cycleStartDate:"2027-12-31", expectedIncome:9_000_000, itemOverrides:[{itemId:saved.data.financialPlan!.items[0].id,amount:500_000,isExcluded:false}] });
       await mutateFinancialPlan("setFinancialPlanCycleOverride", { cycleStartDate:"2028-03-01", itemOverrides:[{itemId:saved.data.financialPlan!.items[0].id,amount:650_000,isExcluded:false}] });
       await db.exec("reset role");
+      await t.test("resume after helpers, annual keys and the destination year were already committed", async () => {
+        const mappingStart = sql.indexOf("with destination_items as (");
+        assert.ok(mappingStart > 0);
+        await db.exec(sql.slice(0, mappingStart) + "commit;");
+        const existingYears = await db.query("select plan_year from public.financial_plans where user_id=$1 order by plan_year",[legacyUser]);
+        assert.deepEqual(existingYears.rows,[{plan_year:2027},{plan_year:2028}]);
+        await db.exec(sql);
+      });
+    } else {
+      await db.exec(sql);
     }
-    await db.exec(await readFile(new URL(migration, migrationDirectory), "utf8"));
   }
   await t.test("migrates a populated single template and its explicit January override across the year boundary", async () => {
     await login(legacyUser, legacySession);
@@ -273,6 +284,24 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
     await login(other,otherSession);
     await assert.rejects(save([700000],[]),/Debt not found/);
     await login();
+  });
+  await t.test("replaying the completed annual migration preserves annual items, overrides, schedules and ledger", async () => {
+    const current = await workspace();
+    await login(legacyUser, legacySession);
+    const migrated = await workspace();
+    await db.exec("reset role");
+    const constraints = async () => (await db.query("select oid from pg_constraint where confrelid='public.financial_plans'::regclass order by oid")).rows;
+    const before = await constraints();
+    await db.exec(await readFile(new URL(annualMigration, migrationDirectory), "utf8"));
+    assert.deepEqual(await constraints(),before);
+    await login(legacyUser, legacySession);
+    assert.deepEqual(await workspace(),migrated);
+    await login();
+    assert.deepEqual(await workspace(),current);
+    await assert.rejects(db.query("select public.fintrack_contract_exit_mutate('saveDebtPaymentPlan')"), /full debt schedule/);
+    await db.query("select public.fintrack_contract_exit_mutate('saveContractExitPlan',null,$1,$2)", [
+      JSON.stringify({contractEndDate:"2028-01-01",expectedSalary:0,expectedSaving:0,bpjsOpeningBalance:0,bpjsContribution:0}), randomUUID(),
+    ]);
   });
   await t.test("a lost response can be retried without duplicating a committed transaction", async () => {
     let dropResponse = true;
