@@ -44,6 +44,7 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
       const category = (await workspace()).categories.find(c => c.type === "income")!;
       const saved = await mutateFinancialPlan("saveFinancialPlan", { startCycleDate:"2027-01-01", endCycleDate:"2027-12-01", expectedIncome:8_000_000, incomeCategoryId:category.id, items:[{name:"Rent",amount:400_000}] });
       await mutateFinancialPlan("setFinancialPlanCycleOverride", { cycleStartDate:"2027-12-31", expectedIncome:9_000_000, itemOverrides:[{itemId:saved.data.financialPlan!.items[0].id,amount:500_000,isExcluded:false}] });
+      await mutateFinancialPlan("setFinancialPlanCycleOverride", { cycleStartDate:"2028-03-01", itemOverrides:[{itemId:saved.data.financialPlan!.items[0].id,amount:650_000,isExcluded:false}] });
       await db.exec("reset role");
     }
     await db.exec(await readFile(new URL(migration, migrationDirectory), "utf8"));
@@ -52,12 +53,15 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
     await login(legacyUser, legacySession);
     const legacy = await workspace();
     assert.deepEqual(legacy.financialPlans?.map(plan => [plan.year,plan.expectedIncome]), [[2027,8_000_000],[2028,0]]);
-    const [jan,feb] = getFinancialPlanCycleSummaries(legacy,2028);
+    const [jan,feb,mar] = getFinancialPlanCycleSummaries(legacy,2028);
     assert.equal(jan.storageKey,"2027-12-31");
     assert.equal(jan.expectedIncome,9_000_000);
     assert.deepEqual(jan.bills.map(b => [b.item.name,b.amount]), [["Rent",500_000]]);
     assert.equal(feb.bills.length,0);
     assert.equal(feb.expectedIncome,0);
+    assert.equal(mar.billTotal,650_000);
+    assert.equal(jan.bills[0].item.id,mar.bills[0].item.id);
+    assert.equal(legacy.financialPlans?.find(plan => plan.year === 2028)?.items.length,1);
     assert.equal(getFinancialPlanCycleSummaries(legacy,2027)[0].billTotal,400_000);
     assert.equal(legacy.transactions.length,0);
     await login();

@@ -29,16 +29,26 @@ select distinct o.user_id,o.plan_year,private.regular_pay_cycle_start(make_date(
  private.regular_pay_cycle_start(make_date(o.plan_year,12,1),coalesce(s.payday,25)),p.income_category_id,0
 from public.financial_plan_cycle_overrides o join public.financial_plans p using(user_id)
 join public.finance_settings s using(user_id) where o.plan_year<>p.plan_year;
-create temporary table migrated_override_items on commit drop as
-select distinct i.id old_id,o.plan_year,i.user_id, i.name,i.sort_order
-from public.financial_plan_items i join public.financial_plan_item_overrides io on io.item_id=i.id
-join public.financial_plan_cycle_overrides o on o.user_id=io.user_id and o.cycle_start_date=io.cycle_start_date
-where o.plan_year<>i.plan_year;
-alter table migrated_override_items add column new_id uuid default gen_random_uuid();
-insert into public.financial_plan_items(id,user_id,plan_year,name,planned_amount,sort_order,override_only)
-select new_id,user_id,plan_year,name,0,sort_order,true from migrated_override_items;
-update public.financial_plan_item_overrides io set item_id=m.new_id from migrated_override_items m,public.financial_plan_cycle_overrides o
-where io.item_id=m.old_id and io.user_id=o.user_id and io.cycle_start_date=o.cycle_start_date and o.plan_year=m.plan_year;
+-- Assign one new item per original item and destination year, shared by every override in that year.
+with destination_items as (
+  select distinct i.id as old_id, i.user_id, o.plan_year, i.name, i.sort_order
+  from public.financial_plan_items i
+  join public.financial_plan_item_overrides io on io.item_id=i.id and io.user_id=i.user_id
+  join public.financial_plan_cycle_overrides o on o.user_id=io.user_id and o.cycle_start_date=io.cycle_start_date
+  where o.plan_year<>i.plan_year
+), item_map as materialized (
+  select d.*, gen_random_uuid() as new_id from destination_items d
+), inserted_items as (
+  insert into public.financial_plan_items(id,user_id,plan_year,name,planned_amount,sort_order,override_only)
+  select new_id,user_id,plan_year,name,0,sort_order,true from item_map
+  returning id
+)
+update public.financial_plan_item_overrides io
+set item_id=m.new_id
+from item_map m
+join inserted_items n on n.id=m.new_id
+join public.financial_plan_cycle_overrides o on o.user_id=m.user_id and o.plan_year=m.plan_year
+where io.user_id=m.user_id and io.item_id=m.old_id and io.cycle_start_date=o.cycle_start_date;
 alter table public.financial_plan_items add foreign key(user_id,plan_year) references public.financial_plans on delete cascade;
 alter table public.financial_plan_cycle_overrides add foreign key(user_id,plan_year) references public.financial_plans on delete cascade;
 
