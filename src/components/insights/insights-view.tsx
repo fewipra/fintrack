@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, CalendarDays, CarFront, ChartNoAxesCombined, ShieldAlert, WalletCards } from "lucide-react";
+import { ArrowUpRight, CalendarDays, CarFront, ChartNoAxesCombined, FileDown, ShieldAlert, WalletCards } from "lucide-react";
 import { Cell, Pie, PieChart, ResponsiveContainer } from "recharts";
 import { useMemo, useState } from "react";
 
@@ -32,7 +32,7 @@ export function InsightsView() {
   const summary = getPeriodSummary(range);
   const chartData = [{ name: "Income", amount: summary.incomeTotal }, { name: "Spending", amount: summary.spendingTotal }];
   return <div className="mx-auto w-full max-w-5xl px-5 py-7 lg:px-10 lg:py-10">
-    <PageHeader title="Insights" />
+    <PageHeader title="Insights" action={<Link href="/reports" className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-700 px-3 text-sm font-extrabold text-white hover:bg-emerald-800"><FileDown size={17} />Reports</Link>} />
     <ContextTip tip="insights" title="Choose the period that answers your question">Use All time for your overall position, or select a month to compare that month’s income and spending.</ContextTip>
     <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-extrabold text-slate-900">Financial report</p><p className="mt-1 text-xs text-slate-400">{summary.range.label}</p></div><select value={filter} onChange={(event) => setFilter(event.target.value)} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700"><option value="all">All time</option>{monthOptions.map((month) => <option value={month} key={month}>{monthLabel(month, locale)}</option>)}</select></div>
     <section className="mt-5 rounded-[1.6rem] bg-emerald-950 p-5 text-white sm:p-6"><p className="text-xs font-bold text-emerald-200">Total Net Worth</p><p className="mt-1 break-words text-3xl font-extrabold tabular-nums tracking-[-0.06em] sm:text-4xl">{formatIdr(summary.netWorth)}</p><p className="mt-2 text-xs leading-5 text-emerald-100">Financial account balances and active personal assets, minus outstanding debt.</p></section>

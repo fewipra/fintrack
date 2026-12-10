@@ -33,6 +33,8 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
     (await db.query<{value: {result: {id: string}; data: FinanceData}}>("select public.fintrack_assets_mutate($1,$2,$3,$4) value",[action,id,JSON.stringify(draft),request])).rows[0].value;
   const mutateFinancialPlan = async (action: string, draft: unknown = {}, id: string | null = null, request: string = randomUUID()) =>
     (await db.query<{value: {result: {id: string}; data: FinanceData}}>("select public.fintrack_financial_plan_mutate($1,$2,$3,$4) value",[action,id,JSON.stringify(draft),request])).rows[0].value;
+  const mutateBorrow = async (action: string, draft: unknown = {}, id: string | null = null, request: string = randomUUID()) =>
+    (await db.query<{value: {result: {id: string}; data: FinanceData}}>("select public.fintrack_borrow_mutate($1,$2,$3,$4) value",[action,id,JSON.stringify(draft),request])).rows[0].value;
   const legacyUser = randomUUID(), legacySession = randomUUID();
   const annualMigration = "202611280001_annual_plans_debt_schedule.sql";
   for (const migration of (await readdir(migrationDirectory)).filter(file => file.endsWith(".sql")).sort()) {
@@ -187,6 +189,17 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
     const account=await mutate("createAccount",{name:"Custom",type:"asset",subtype:"custom",openingBalance:0,icon:"wallet",color:"emerald"});
     await mutate("updateAccount",{name:"Renamed",type:"asset",subtype:"cash",openingBalance:100,icon:"wallet",color:"blue"},account.result.id);
     await mutate("deleteAccount",{},account.result.id);
+  });
+  await t.test("Borrow RPC resolves its debt id unambiguously and posts balanced entries", async () => {
+    const borrowedDebt=await mutate("createDebt",{providerName:"Borrowed",type:"personal_loan",openingBalance:0});
+    const before=(await workspace()).accounts.find(account=>account.id===main.id)!.openingBalance;
+    const borrowed=await mutateBorrow("borrowDebt",{debtId:borrowedDebt.result.id,toAccountId:main.id,amount:125000,date,note:"Emergency loan"});
+    const transaction=borrowed.data.transactions.find(item=>item.id===borrowed.result.id)!;
+    assert.equal(transaction.debtActivity,"borrow");
+    assert.equal(transaction.debtId,borrowedDebt.result.id);
+    assert.equal(transaction.entries.reduce((sum,entry)=>sum+entry.signedAmount,0),250000);
+    assert.ok(borrowed.data.debtScheduleReviewIds?.includes(borrowedDebt.result.id));
+    assert.equal(before,0);
   });
   await t.test("asset outflows cannot create a negative account balance", async () => {
     const limited=(await mutate("createAccount",{name:"Limited cash",type:"asset",subtype:"cash",openingBalance:100,icon:"wallet",color:"emerald"})).result.id;

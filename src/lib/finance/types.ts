@@ -279,3 +279,27 @@ export type PeriodSummary = {
   expenseByCategory: Array<{ category: Category; amount: number }>;
   recentTransactions: EnrichedTransaction[];
 };
+
+/** Sections that a user may include in a downloaded financial report. */
+export type ReportSection = "summary" | "transactions" | "categories" | "accounts" | "debt" | "financial-plan" | "personal-assets" | "exit-plan";
+export type ReportOptions = {
+  startDate: string;
+  endDate: string;
+  sections: ReportSection[];
+};
+export type ReportAccountBalance = AccountWithBalance & { asOfDate: string };
+export type ReportDebtBalance = Debt & { outstanding: number; accountName: string };
+export type ReportSnapshot = {
+  ownerName: string;
+  locale: "id" | "en";
+  createdAt: string;
+  range: PeriodRange;
+  summary: PeriodSummary;
+  transactions: EnrichedTransaction[];
+  accounts: ReportAccountBalance[];
+  debts: ReportDebtBalance[];
+  financialPlanCycles: FinancialPlanCycleSummary[];
+  personalAssets: PersonalAsset[];
+  exitPlanProjection: ExitPlanProjectionMonth[];
+  contractExitProjection: ContractExitProjectionCycle[];
+};

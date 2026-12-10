@@ -5,6 +5,7 @@ import { cloneInitialFinanceData, getDailyExpenses, getDebtSchedule, getContract
 import { createRequestId } from "../src/lib/id";
 import { formatIdr } from "../src/lib/finance/format";
 import { postTransaction, TransactionValidationError } from "../src/lib/finance/posting";
+import { buildReportSnapshot, defaultReportSections } from "../src/lib/finance/reporting";
 
 test("rupiah displays every whole-rupiah digit, including negative and zero balances", () => {
   assert.equal(formatIdr(24571987), "Rp 24.571.987");
@@ -121,6 +122,20 @@ test("borrowing increases cash flow without becoming income or debt spending", (
   assert.equal(summary.spendingTotal,0);
   assert.equal(summary.borrowingProceeds,500_000);
   assert.equal(summary.netChange,500_000);
+});
+test("report snapshot shares period totals and balances with the financial calculations", () => {
+  const data=cloneInitialFinanceData();
+  data.accounts[0].openingBalance=500_000;
+  data.transactions=[
+    {id:"income",type:"income",amount:1_000_000,date:"2026-11-02",categoryId:"salary",accountLabel:"Main",entries:[{accountId:"main",signedAmount:1_000_000}]},
+    {id:"expense",type:"expense",amount:250_000,date:"2026-11-03",categoryId:"food",accountLabel:"Main",entries:[{accountId:"main",signedAmount:-250_000}]},
+  ];
+  const snapshot=buildReportSnapshot(data,"Febry","id",{startDate:"2026-11-01",endDate:"2026-11-30",sections:defaultReportSections},"2026-11-30T00:00:00.000Z");
+  assert.equal(snapshot.summary.incomeTotal,1_000_000);
+  assert.equal(snapshot.summary.spendingTotal,250_000);
+  assert.equal(snapshot.accounts.find(account=>account.id==="main")?.currentBalance,1_250_000);
+  assert.equal(snapshot.transactions.length,2);
+  assert.equal(snapshot.summary.expenseByCategory[0].category.name,"Food & Drink");
 });
 test("local posting rejects an asset outflow larger than its balance", () => {
   const data=cloneInitialFinanceData();
