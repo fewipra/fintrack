@@ -260,6 +260,8 @@ export type PeriodSummary = {
   expenseTotal: number;
   debtPayments: number;
   investmentPurchases: number;
+  /** Cash returned by an investment sale or redemption in the selected period. */
+  investmentProceeds: number;
   spendingTotal: number;
   /** Net transfers between operational accounts and Savings; an allocation, not spending. */
   savingsAllocationTotal: number;

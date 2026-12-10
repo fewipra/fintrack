@@ -436,6 +436,9 @@ export function getPeriodSummary(data: FinanceData, range: PeriodRange): PeriodS
   const expenseTotal = expenseTransactions.reduce((sum, transaction) => sum + transaction.amount, 0);
   const debtPayments = transactions.filter((transaction) => transaction.type === "transfer" && transaction.debtId).reduce((sum, transaction) => sum + transaction.amount, 0);
   const investmentPurchases = transactions.filter((transaction) => transaction.type === "investment" && transaction.investmentActivity === "buy").reduce((sum, transaction) => sum + transaction.amount, 0);
+  // Selling or redeeming an investment is not income and must not reduce the
+  // displayed spending total, but it does put cash back into the period.
+  const investmentProceeds = transactions.filter((transaction) => transaction.type === "investment" && (transaction.investmentActivity === "sell" || transaction.investmentActivity === "redemption")).reduce((sum, transaction) => sum + transaction.amount, 0);
   const spendingTotal = expenseTotal + debtPayments + investmentPurchases;
   const savingsAccountIds = new Set(data.accounts.filter((account) => account.type === "asset" && !account.isGroup && account.financialGroup === "savings").map((account) => account.id));
   const cashAccountIds = new Set(data.accounts.filter((account) => account.type === "asset" && !account.isGroup && account.subtype !== "investment" && account.financialGroup !== "savings").map((account) => account.id));
@@ -450,7 +453,7 @@ export function getPeriodSummary(data: FinanceData, range: PeriodRange): PeriodS
   const financialAssets = balances.filter((account) => account.type === "asset" && !account.isGroup).reduce((sum, account) => sum + account.currentBalance, 0);
   const liabilities = balances.filter((account) => account.type === "liability" && !account.isGroup).reduce((sum, account) => sum + account.currentBalance, 0);
   const expenseByCategory = data.categories.map((category) => ({ category, amount: expenseTransactions.filter((transaction) => transaction.categoryId === category.id).reduce((sum, transaction) => sum + transaction.amount, 0) })).filter((item) => item.amount > 0).sort((a, b) => b.amount - a.amount);
-  return { range, incomeTotal, expenseTotal, debtPayments, investmentPurchases, spendingTotal, savingsAllocationTotal, netChange: incomeTotal - spendingTotal, assetTotal: financialAssets + personalAssets.physicalAssetTotal, liquidAssetTotal: financialAssets + personalAssets.liquidAssets, nonLiquidAssetTotal: personalAssets.nonLiquidAssets, physicalAssetTotal: personalAssets.physicalAssetTotal, liabilityTotal: liabilities, netWorth: financialAssets + personalAssets.physicalAssetTotal - liabilities, expenseByCategory, recentTransactions: transactions.slice(0, 4) };
+  return { range, incomeTotal, expenseTotal, debtPayments, investmentPurchases, investmentProceeds, spendingTotal, savingsAllocationTotal, netChange: incomeTotal - spendingTotal + investmentProceeds, assetTotal: financialAssets + personalAssets.physicalAssetTotal, liquidAssetTotal: financialAssets + personalAssets.liquidAssets, nonLiquidAssetTotal: personalAssets.nonLiquidAssets, physicalAssetTotal: personalAssets.physicalAssetTotal, liabilityTotal: liabilities, netWorth: financialAssets + personalAssets.physicalAssetTotal - liabilities, expenseByCategory, recentTransactions: transactions.slice(0, 4) };
 }
 
 export function getBudgetSummaries(data: FinanceData): BudgetSummary[] {
@@ -503,7 +506,7 @@ export function getDashboardSummary(data: FinanceData): DashboardSummary {
     netWorth: period.netWorth,
     incomeTotal: period.incomeTotal,
     expenseTotal: period.expenseTotal,
-    remaining: period.incomeTotal - period.spendingTotal - period.savingsAllocationTotal,
+    remaining: period.netChange - period.savingsAllocationTotal,
     accounts: allAccounts.filter((account) => account.type === "asset" && !account.isGroup),
     budgets: getBudgetSummaries(data),
     recentTransactions: getTransactions(data).slice(0, 4),

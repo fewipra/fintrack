@@ -98,6 +98,18 @@ test("net Savings transfers adjust remaining without becoming spending", () => {
   assert.equal(summary.savingsAllocationTotal,-500_000);
   assert.equal(summary.incomeTotal-summary.spendingTotal-summary.savingsAllocationTotal,5_500_000);
 });
+test("investment proceeds restore the period cash flow without reducing spending", () => {
+  const data=cloneInitialFinanceData();
+  data.transactions=[
+    {id:"salary",type:"income",amount:1_000_000,date:"2026-11-09",categoryId:"salary",accountLabel:"Main",entries:[{accountId:"main",signedAmount:1_000_000}]},
+    {id:"buy",type:"investment",investmentActivity:"buy",amount:600_000,date:"2026-11-10",accountLabel:"Main → Investment",entries:[{accountId:"main",signedAmount:-600_000},{accountId:"investment",signedAmount:600_000}]},
+    {id:"sell",type:"investment",investmentActivity:"sell",amount:600_000,date:"2026-11-11",accountLabel:"Investment → Main",entries:[{accountId:"investment",signedAmount:-600_000},{accountId:"main",signedAmount:600_000}]},
+  ];
+  const summary=getPeriodSummary(data,{startDate:"2026-11-01",endDate:"2026-11-30",label:"November"});
+  assert.equal(summary.spendingTotal,600_000);
+  assert.equal(summary.investmentProceeds,600_000);
+  assert.equal(summary.netChange,1_000_000);
+});
 test("local posting rejects an asset outflow larger than its balance", () => {
   const data=cloneInitialFinanceData();
   data.accounts[0].openingBalance=100_000;
