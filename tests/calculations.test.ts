@@ -6,6 +6,7 @@ import { createRequestId } from "../src/lib/id";
 import { formatIdr } from "../src/lib/finance/format";
 import { postTransaction, TransactionValidationError } from "../src/lib/finance/posting";
 import { buildReportSnapshot, defaultReportSections } from "../src/lib/finance/reporting";
+import { reportTables } from "../src/lib/finance/report-exporters";
 
 test("rupiah displays every whole-rupiah digit, including negative and zero balances", () => {
   assert.equal(formatIdr(24571987), "Rp 24.571.987");
@@ -136,6 +137,19 @@ test("report snapshot shares period totals and balances with the financial calcu
   assert.equal(snapshot.accounts.find(account=>account.id==="main")?.currentBalance,1_250_000);
   assert.equal(snapshot.transactions.length,2);
   assert.equal(snapshot.summary.expenseByCategory[0].category.name,"Food & Drink");
+});
+test("Financial Plan report includes planned, paid, and unpaid debt payment detail", () => {
+  const data=cloneInitialFinanceData();
+  data.referenceDate="2026-11-09";
+  data.settings={cycleMode:"pay_cycle",payday:25,isConfigured:true};
+  data.debts=[{id:"loan",accountId:"loan-account",providerName:"KTA BCA",type:"personal_loan"}];
+  data.accounts.push({id:"loan-account",name:"KTA BCA",type:"liability",subtype:"personal_loan",openingBalance:1_000_000,icon:"bank-card",color:"rose"});
+  data.debtPaymentPlans=[{debtId:"loan",cycleStartDate:"2026-10-23",amount:300_000}];
+  data.transactions=[{id:"paid",type:"transfer",amount:100_000,date:"2026-11-02",debtId:"loan",accountLabel:"Main → KTA BCA",entries:[{accountId:"main",signedAmount:-100_000},{accountId:"loan-account",signedAmount:-100_000}]}];
+  const snapshot=buildReportSnapshot(data,"Febry","en",{startDate:"2026-10-23",endDate:"2026-11-24",sections:["financial-plan"]});
+  const table=reportTables(snapshot,{startDate:"2026-10-23",endDate:"2026-11-24",sections:["financial-plan"]})[0];
+  assert.deepEqual(table.columns.slice(-4),["Debt","Planned","Paid","Unpaid"]);
+  assert.ok(table.rows.some(row=>row[4]==="KTA BCA" && row[5]===300_000 && row[6]===100_000 && row[7]===200_000));
 });
 test("local posting rejects an asset outflow larger than its balance", () => {
   const data=cloneInitialFinanceData();
