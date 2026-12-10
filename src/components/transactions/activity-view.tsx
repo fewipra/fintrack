@@ -107,7 +107,7 @@ export function ActivityView() {
 }
 
 function TransactionRow({ transaction, border, menuOpen, onMenuOpenChange, onDelete }: { transaction: EnrichedTransaction; border: boolean; menuOpen: boolean; onMenuOpenChange: (isOpen: boolean) => void; onDelete: () => void }) {
-  const isIncome = transaction.type === "income";
+  const isIncome = transaction.type === "income" || transaction.debtActivity === "borrow";
   const isExpense = transaction.type === "expense";
   const label = getTitle(transaction);
   const kind = getTransactionKind(transaction);

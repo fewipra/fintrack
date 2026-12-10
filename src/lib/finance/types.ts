@@ -1,6 +1,7 @@
 export type AccountType = "asset" | "liability";
 export type TransactionType = "income" | "expense" | "transfer" | "investment";
 export type InvestmentActivity = "buy" | "sell" | "redemption";
+export type DebtActivity = "borrow" | "payment";
 export type AccountColor = "emerald" | "violet" | "amber" | "blue" | "rose";
 export type AccountIcon = "landmark" | "wallet" | "car" | "chart" | "bank-card";
 export type CategoryIcon = "utensils" | "car" | "shopping-cart" | "receipt" | "heart" | "shopping-bag" | "briefcase" | "chart";
@@ -85,6 +86,7 @@ export type FinancialTransaction = {
   note?: string;
   categoryId?: string;
   debtId?: string;
+  debtActivity?: DebtActivity;
   investmentActivity?: InvestmentActivity;
   sourceAccountId?: string;
   destinationAccountId?: string;
@@ -112,6 +114,7 @@ export type Debt = { id: string; accountId: string; providerName: string; type: 
 export type CreateDebtDraft = { type: DebtType; providerName: string; openingBalance: number; dueDate?: string; monthlyPayment?: number };
 export type UpdateDebtDraft = CreateDebtDraft;
 export type DebtPaymentDraft = { debtId: string; fromAccountId: string; amount: number; date: string; note?: string };
+export type BorrowDebtDraft = { amount: number; date: string; note?: string; toAccountId: string; debtId?: string; newDebt?: CreateDebtDraft };
 export type DebtPaymentResult = {
   transactionId: string;
   debtId: string;
@@ -233,7 +236,7 @@ export type PersonalAssetSummary = {
   physicalAssetTotal: number;
   liquidationCoverage: number;
 };
-export type FinanceData = { accounts: Account[]; categories: Category[]; budgets: Budget[]; budgetCycle: BudgetCycle; budgetReallocations: BudgetReallocation[]; debts: Debt[]; transactions: FinancialTransaction[]; personalAssets: PersonalAsset[]; exitPlan?: ExitPlan; contractExitPlan?: ContractExitPlan; debtPaymentPlans?: DebtPaymentPlan[]; financialPlan?: FinancialPlan; financialPlans?: FinancialPlan[]; settings: FinanceSettings; referenceDate?: string };
+export type FinanceData = { accounts: Account[]; categories: Category[]; budgets: Budget[]; budgetCycle: BudgetCycle; budgetReallocations: BudgetReallocation[]; debts: Debt[]; transactions: FinancialTransaction[]; personalAssets: PersonalAsset[]; exitPlan?: ExitPlan; contractExitPlan?: ContractExitPlan; debtPaymentPlans?: DebtPaymentPlan[]; debtScheduleReviewIds?: string[]; financialPlan?: FinancialPlan; financialPlans?: FinancialPlan[]; settings: FinanceSettings; referenceDate?: string };
 export type AccountWithBalance = Account & { currentBalance: number };
 export type EnrichedTransaction = FinancialTransaction & { category?: Category };
 export type BudgetSummary = Budget & { category: Category; initialAllocatedAmount: number; spentAmount: number; remainingAmount: number; isUnbudgeted: boolean };
@@ -259,6 +262,7 @@ export type PeriodSummary = {
   incomeTotal: number;
   expenseTotal: number;
   debtPayments: number;
+  borrowingProceeds: number;
   investmentPurchases: number;
   /** Cash returned by an investment sale or redemption in the selected period. */
   investmentProceeds: number;

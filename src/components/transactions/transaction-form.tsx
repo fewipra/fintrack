@@ -12,12 +12,13 @@ import { PaymentReceipt } from "@/components/debts/payment-receipt";
 import { formatIdr, getToday } from "@/lib/finance/format";
 import { TransactionValidationError } from "@/lib/finance/posting";
 import { useFinance } from "@/lib/finance/store";
-import type { DebtPaymentResult, EnrichedTransaction, InvestmentActivity, TransactionDraft, TransactionType } from "@/lib/finance/types";
+import type { DebtPaymentResult, DebtType, EnrichedTransaction, InvestmentActivity, TransactionDraft, TransactionType } from "@/lib/finance/types";
 
-type TransactionFormMode = TransactionType | "debt_payment";
+type TransactionFormMode = TransactionType | "debt_payment" | "borrow";
 const types: Array<{ value: TransactionFormMode; label: string }> = [
-  { value: "expense", label: "Expense" }, { value: "income", label: "Income" }, { value: "transfer", label: "Transfer" }, { value: "investment", label: "Investment" }, { value: "debt_payment", label: "Pay Debt" },
+  { value: "expense", label: "Expense" }, { value: "income", label: "Income" }, { value: "transfer", label: "Transfer" }, { value: "investment", label: "Investment" }, { value: "debt_payment", label: "Pay Debt" }, { value: "borrow", label: "Borrow" },
 ];
+const debtTypes: DebtType[] = ["credit_card", "paylater", "personal_loan", "installment", "personal_debt"];
 
 const today = getToday;
 export function TransactionForm() {
@@ -32,9 +33,9 @@ export function TransactionForm() {
 
 function TransactionFormContent({ editId, editing, requestedDebtId, requestedMode }: { editId: string | null; editing?: EnrichedTransaction; requestedDebtId: string | null; requestedMode: string | null }) {
   const router = useRouter();
-  const { data, accounts, transactions, createTransaction, updateTransaction, payDebt } = useFinance();
+  const { data, accounts, transactions, createTransaction, updateTransaction, payDebt, borrowDebt } = useFinance();
   const initialMode: TransactionFormMode = editing
-    ? editing.type === "transfer" && editing.debtId ? "debt_payment" : editing.type
+    ? editing.type === "transfer" && editing.debtActivity === "borrow" ? "borrow" : editing.type === "transfer" && editing.debtId ? "debt_payment" : editing.type
     : requestedMode === "debt" || requestedDebtId ? "debt_payment"
     : requestedMode === "income" || requestedMode === "transfer" ? requestedMode : "expense";
   const [type, setType] = useState<TransactionFormMode>(initialMode);
@@ -49,6 +50,11 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
   const [investmentActivity, setInvestmentActivity] = useState<InvestmentActivity>(editing?.investmentActivity ?? "buy");
   const activeDebts = useMemo(() => data.debts.map((debt) => ({ debt, account: accounts.find((account) => account.id === debt.accountId) })).filter((item) => (item.account?.currentBalance ?? 0) > 0).sort((a, b) => (a.debt.dueDate ?? "9999-12-31").localeCompare(b.debt.dueDate ?? "9999-12-31")), [accounts, data.debts]);
   const [debtId, setDebtId] = useState(editing?.debtId ?? requestedDebtId ?? activeDebts[0]?.debt.id ?? "");
+  const [borrowTarget, setBorrowTarget] = useState(editing?.debtId ?? data.debts[0]?.id ?? "new");
+  const [newDebtName, setNewDebtName] = useState("");
+  const [newDebtType, setNewDebtType] = useState<DebtType>("personal_loan");
+  const [newDebtDueDate, setNewDebtDueDate] = useState("");
+  const [newDebtMonthlyPayment, setNewDebtMonthlyPayment] = useState("");
   const [paymentResult, setPaymentResult] = useState<DebtPaymentResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -86,6 +92,7 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
     if (next === "transfer") { setFromAccountId(cashAccounts[0]?.id ?? ""); setToAccountId(cashAccounts[1]?.id ?? ""); }
     if (next === "investment") { setInvestmentActivity("buy"); setFromAccountId(cashAccounts[0]?.id ?? ""); setToAccountId(investmentAccounts[0]?.id ?? ""); }
     if (next === "debt_payment") { setFromAccountId(cashAccounts[0]?.id ?? ""); selectDebt(activeDebts[0]?.debt.id ?? ""); }
+    if (next === "borrow") { setToAccountId(cashAccounts[0]?.id ?? ""); setBorrowTarget(data.debts[0]?.id ?? "new"); }
   }
 
   function switchInvestmentActivity(next: InvestmentActivity) {
@@ -130,6 +137,13 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
         }
         return;
       }
+      if (type === "borrow") {
+        const draft = { amount: Number(amount), date, note, toAccountId, debtId: borrowTarget === "new" ? undefined : borrowTarget, newDebt: borrowTarget === "new" ? { providerName: newDebtName, type: newDebtType, openingBalance: 0, dueDate: newDebtDueDate || undefined, monthlyPayment: newDebtMonthlyPayment ? Number(newDebtMonthlyPayment) : undefined } : undefined };
+        await borrowDebt(draft, editId ?? undefined);
+        setSaving(false);
+        router.push("/activity");
+        return;
+      }
       const draft: TransactionDraft = { type, amount: Number(amount), date, note, categoryId, accountId, fromAccountId, toAccountId, investmentActivity };
       if (editId) {
         await updateTransaction(editId, draft);
@@ -157,7 +171,7 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
     <div className="mx-auto w-full max-w-2xl px-5 py-7 lg:px-10 lg:py-10">
       <header className="flex items-center justify-between"><Link href="/activity" className="grid h-10 w-10 place-items-center rounded-2xl bg-white text-slate-600 shadow-[0_8px_20px_-14px_rgba(15,23,42,0.45)]"><ArrowLeft size={20} /></Link><div className="text-center"><p className="text-xs font-bold tracking-[0.12em] text-emerald-700">{editing ? "UPDATE RECORD" : "RECORD FINANCES"}</p><h1 className="mt-1 text-xl font-extrabold tracking-[-0.04em]">{editing ? "Edit transaction" : "Add transaction"}</h1></div><span className="grid h-10 w-10 place-items-center rounded-2xl bg-emerald-50 text-emerald-700">{editing ? <PencilLine size={18} /> : <ReceiptText size={18} />}</span></header>
       <form onSubmit={submit} className="mt-7 space-y-6 pb-6">
-        <div className="grid min-w-0 grid-cols-3 gap-1.5 rounded-2xl bg-slate-100 p-1.5 sm:grid-cols-5">
+        <div className="grid min-w-0 grid-cols-3 gap-1.5 rounded-2xl bg-slate-100 p-1.5 sm:grid-cols-6">
           {types.map((item) => <button type="button" key={item.value} onClick={() => switchType(item.value)} className={`min-h-11 rounded-xl text-[11px] font-bold transition ${type === item.value ? "bg-white text-emerald-700 shadow-sm" : "text-slate-500"}`}>{item.label}</button>)}
         </div>
         <section className="rounded-[1.7rem] bg-white p-6 text-center shadow-[0_14px_35px_-28px_rgba(15,23,42,0.35)]">
@@ -190,9 +204,17 @@ function TransactionFormContent({ editId, editing, requestedDebtId, requestedMod
           destination={<FormSelect inline label="Debt to pay" value={debtId} onChange={selectDebt} options={paymentDebts.map(item => ({ value: item.debt.id, label: `${item.debt.providerName} · ${formatIdr(item.account?.currentBalance ?? 0)}` }))} />}
         /> : <div className="rounded-[1.7rem] bg-white p-6 text-center"><p className="font-extrabold">No active debt.</p><p className="mt-1 text-sm text-slate-500">Add a debt before recording a payment.</p><Link href="/debts" className="mt-4 inline-flex rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white">Open Debt</Link></div>)}
 
+        {type === "borrow" && <section className="space-y-4 rounded-[1.7rem] bg-white p-5 shadow-[0_14px_35px_-28px_rgba(15,23,42,0.35)]">
+          <p className="text-sm leading-6 text-slate-500">Borrowing raises the selected debt and the receiving account. It is not counted as income.</p>
+          <FormSelect label="Debt" value={borrowTarget} onChange={setBorrowTarget} options={[...data.debts.map(debt => ({ value: debt.id, label: `${debt.providerName} · ${formatIdr(accounts.find(account => account.id === debt.accountId)?.currentBalance ?? 0)}` })), { value: "new", label: "Create new debt" }]} />
+          {borrowTarget === "new" && <div className="grid gap-3 sm:grid-cols-2"><label className="block text-sm font-extrabold">Debt name<input required value={newDebtName} onChange={event => setNewDebtName(event.target.value)} placeholder="Example: Loan from Rafi" className="mt-2 h-12 w-full rounded-2xl border border-slate-200 px-3 text-base font-medium outline-none focus:border-emerald-500" /></label><FormSelect label="Debt type" value={newDebtType} onChange={value => setNewDebtType(value as DebtType)} options={debtTypes.map(value => ({ value, label: value.replaceAll("_", " ").replace(/\b\w/g, character => character.toUpperCase()) }))} /><label className="block text-sm font-extrabold">Next payment <span className="font-medium text-slate-400">(optional)</span><input type="date" value={newDebtDueDate} onChange={event => setNewDebtDueDate(event.target.value)} className="mt-2 h-12 w-full rounded-2xl border border-slate-200 px-3 text-base font-medium outline-none focus:border-emerald-500" /></label><label className="block text-sm font-extrabold">Monthly payment <span className="font-medium text-slate-400">(optional)</span><RupiahInput value={newDebtMonthlyPayment} onChange={setNewDebtMonthlyPayment} className="mt-2 h-12 w-full rounded-2xl border border-slate-200 px-3 text-base font-medium outline-none focus:border-emerald-500" /></label></div>}
+          <FormSelect label="Deposit account" value={toAccountId} onChange={setToAccountId} options={cashOptions} />
+          {borrowTarget !== "new" && data.debtScheduleReviewIds?.includes(borrowTarget) && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">This debt payment plan needs review after a previous borrowing.</p>}
+        </section>}
+
         <section className="space-y-4 rounded-[1.7rem] bg-white p-5 shadow-[0_14px_35px_-28px_rgba(15,23,42,0.35)]"><label className="block text-sm font-extrabold">Date<input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="mt-2 h-12 w-full rounded-2xl border border-slate-200 px-3 text-sm font-medium outline-none focus:border-emerald-500" /></label><label className="block text-sm font-extrabold">Description <span className="font-medium text-slate-400">(optional)</span><textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder={type === "expense" ? "Example: Nasi goreng + iced tea, lunch at Warung Bu Sari" : type === "income" ? "Example: November salary or freelance project payment" : type === "debt_payment" ? "Example: November loan installment" : type === "investment" ? "Example: Monthly mutual fund purchase" : "Example: Weekly spending allowance"} rows={3} className="mt-2 w-full resize-y rounded-2xl border border-slate-200 px-3 py-3 text-base font-medium outline-none placeholder:text-slate-400 focus:border-emerald-500" /><span className="mt-2 block text-xs font-normal leading-5 text-slate-500">Describe what you bought or what this transaction was for. This appears in your transaction history.</span></label></section>
         {error && <p role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{error}</p>}
-        <button type="submit" disabled={saving || (type === "debt_payment" && !canPay)} className="inline-flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 text-base font-extrabold text-white shadow-[0_14px_24px_-14px_rgba(4,120,87,0.85)] transition hover:bg-emerald-800 disabled:opacity-70">{saving ? <LoaderCircle className="animate-spin" size={20} /> : <>{editing ? "Save changes" : type === "debt_payment" ? "Pay Debt" : "Add transaction"}<ArrowRight size={19} /></>}</button>
+        <button type="submit" disabled={saving || (type === "debt_payment" && !canPay)} className="inline-flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 text-base font-extrabold text-white shadow-[0_14px_24px_-14px_rgba(4,120,87,0.85)] transition hover:bg-emerald-800 disabled:opacity-70">{saving ? <LoaderCircle className="animate-spin" size={20} /> : <>{editing ? "Save changes" : type === "debt_payment" ? "Pay Debt" : type === "borrow" ? "Record borrowing" : "Add transaction"}<ArrowRight size={19} /></>}</button>
       </form>
     </div>
   );

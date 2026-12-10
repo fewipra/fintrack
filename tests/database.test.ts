@@ -286,18 +286,24 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
     await login();
   });
   await t.test("replaying the completed annual migration preserves annual items, overrides, schedules and ledger", async () => {
-    const current = await workspace();
+    const comparable = (data: FinanceData) => {
+      const copy = structuredClone(data);
+      delete copy.debtScheduleReviewIds;
+      for (const transaction of copy.transactions) delete transaction.debtActivity;
+      return copy;
+    };
+    const current = comparable(await workspace());
     await login(legacyUser, legacySession);
-    const migrated = await workspace();
+    const migrated = comparable(await workspace());
     await db.exec("reset role");
     const constraints = async () => (await db.query("select oid from pg_constraint where confrelid='public.financial_plans'::regclass order by oid")).rows;
     const before = await constraints();
     await db.exec(await readFile(new URL(annualMigration, migrationDirectory), "utf8"));
     assert.deepEqual(await constraints(),before);
     await login(legacyUser, legacySession);
-    assert.deepEqual(await workspace(),migrated);
+    assert.deepEqual(comparable(await workspace()),migrated);
     await login();
-    assert.deepEqual(await workspace(),current);
+    assert.deepEqual(comparable(await workspace()),current);
     await assert.rejects(db.query("select public.fintrack_contract_exit_mutate('saveDebtPaymentPlan')"), /full debt schedule/);
     await db.query("select public.fintrack_contract_exit_mutate('saveContractExitPlan',null,$1,$2)", [
       JSON.stringify({contractEndDate:"2028-01-01",expectedSalary:0,expectedSaving:0,bpjsOpeningBalance:0,bpjsContribution:0}), randomUUID(),

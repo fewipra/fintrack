@@ -27,14 +27,14 @@ export function DashboardView() {
   const firstName = user?.name.split(" ")[0] || "Friend";
   return <div className="mx-auto w-full max-w-6xl px-5 py-5 lg:px-10 lg:py-8">
     <header className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs font-semibold text-slate-400">Good morning,</p><h1 className="mt-0.5 text-2xl font-extrabold tracking-[-0.05em] text-slate-950 sm:text-3xl">{firstName} <span aria-hidden="true">👋</span></h1><CycleNavigator range={range} previousRange={previousRange} nextRange={nextRange} onSelect={goTo} /></div><div className="flex shrink-0 items-center gap-1"><button type="button" className="rounded-xl p-2 text-slate-500 hover:bg-white" aria-label="Notifications"><Bell size={19} /></button><AppearanceMenu /><Link data-product-tour="settings" href="/settings" className="rounded-xl p-2 text-slate-500 hover:bg-white" aria-label="Settings"><Settings size={19} /></Link></div></header>
-    <div className="mt-5 grid gap-4 lg:grid-cols-[1.1fr_0.9fr] lg:items-start"><div className="space-y-4"><MonthlySummary dailyExpenses={getDailyExpenses(data.transactions, today, range)} income={period.incomeTotal} spending={period.spendingTotal} investmentProceeds={period.investmentProceeds} savingsAllocation={period.savingsAllocationTotal} range={period.range.label} /><QuickActions /><ExpenseCategories items={period.expenseByCategory} activityHref={hrefFor("/activity")} /></div><div className="space-y-4"><DebtPreview total={period.debtPayments} activityHref={hrefFor("/activity")} /><RecentTransactions transactions={period.recentTransactions} activityHref={hrefFor("/activity")} /></div></div>
+    <div className="mt-5 grid gap-4 lg:grid-cols-[1.1fr_0.9fr] lg:items-start"><div className="space-y-4"><MonthlySummary dailyExpenses={getDailyExpenses(data.transactions, today, range)} income={period.incomeTotal} spending={period.spendingTotal} borrowingProceeds={period.borrowingProceeds} investmentProceeds={period.investmentProceeds} savingsAllocation={period.savingsAllocationTotal} range={period.range.label} /><QuickActions /><ExpenseCategories items={period.expenseByCategory} activityHref={hrefFor("/activity")} /></div><div className="space-y-4"><DebtPreview total={period.debtPayments} activityHref={hrefFor("/activity")} /><RecentTransactions transactions={period.recentTransactions} activityHref={hrefFor("/activity")} /></div></div>
   </div>;
 }
 
-function MonthlySummary({ dailyExpenses, income, spending, investmentProceeds, savingsAllocation, range }: {
-  dailyExpenses: number | null; income: number; spending: number; investmentProceeds: number; savingsAllocation: number; range: string;
+function MonthlySummary({ dailyExpenses, income, spending, borrowingProceeds, investmentProceeds, savingsAllocation, range }: {
+  dailyExpenses: number | null; income: number; spending: number; borrowingProceeds: number; investmentProceeds: number; savingsAllocation: number; range: string;
 }) {
-  const remaining = income - spending + investmentProceeds - savingsAllocation;
+  const remaining = income + borrowingProceeds - spending + investmentProceeds - savingsAllocation;
   const allocationHint = savingsAllocation > 0 ? "Transferred into Savings accounts" : savingsAllocation < 0 ? "Withdrawn from Savings accounts" : "No net Savings transfer";
   return <section data-product-tour="overview" className="rounded-[1.6rem] bg-emerald-950 p-5 text-white sm:p-6">
     <div className="flex items-start justify-between gap-4">
@@ -45,6 +45,7 @@ function MonthlySummary({ dailyExpenses, income, spending, investmentProceeds, s
       <Metric label="Income" value={income} /><Metric label="Total spending" value={spending} />
     </div>
     {investmentProceeds > 0 && <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-4"><span className="text-xs font-semibold text-emerald-100">Investment proceeds</span><span className="text-sm font-extrabold tabular-nums text-emerald-200">+<BalanceAmount value={investmentProceeds} /></span></div>}
+    {borrowingProceeds > 0 && <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-4"><span className="text-xs font-semibold text-emerald-100">Borrowing proceeds</span><span className="text-sm font-extrabold tabular-nums text-emerald-200">+<BalanceAmount value={borrowingProceeds} /></span></div>}
     {dailyExpenses !== null && <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
       <span className="text-xs font-semibold text-emerald-100">Today&apos;s expenses</span>
       <span className="text-sm font-bold tabular-nums"><BalanceAmount value={dailyExpenses} /></span>

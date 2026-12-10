@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useAuth } from "@/lib/auth";
 import { getAccountBalances, getBudgetSummaries, getContractExitProjection, getDashboardSummary, getDebtDashboardSummary, getExitPlanProjection, getPeriodSummary, getTransactions } from "@/lib/finance/calculations";
 import { SupabaseFinanceRepository } from "@/lib/finance/supabase-repository";
-import type { AccountDraft, DebtScheduleDraft, CategoryDraft, ContractExitPlanDraft, CreateDebtDraft, DebtPaymentDraft, DebtPaymentResult, ExitPlanDraft, FinanceData, FinancialPlanCycleOverrideDraft, FinancialPlanDraft, OnboardingState, PeriodRange, PeriodSummary, PersonalAssetDraft, TransactionDraft, UpdateDebtDraft } from "@/lib/finance/types";
+import type { AccountDraft, BorrowDebtDraft, DebtScheduleDraft, CategoryDraft, ContractExitPlanDraft, CreateDebtDraft, DebtPaymentDraft, DebtPaymentResult, ExitPlanDraft, FinanceData, FinancialPlanCycleOverrideDraft, FinancialPlanDraft, OnboardingState, PeriodRange, PeriodSummary, PersonalAssetDraft, TransactionDraft, UpdateDebtDraft } from "@/lib/finance/types";
 
 const emptyData: FinanceData = {
   accounts: [], categories: [], debts: [], transactions: [], personalAssets: [], budgets: [], budgetReallocations: [],
@@ -19,6 +19,7 @@ type FinanceContextValue = {
   updateTransaction: (id: string, draft: TransactionDraft) => Promise<void>; deleteTransaction: (id: string) => Promise<void>;
   createDebt: (draft: CreateDebtDraft) => Promise<string>; updateDebt: (id: string, draft: UpdateDebtDraft) => Promise<void>; deleteDebt: (id: string) => Promise<void>;
   payDebt: (draft: DebtPaymentDraft) => Promise<DebtPaymentResult>;
+  borrowDebt: (draft: BorrowDebtDraft, id?: string) => Promise<string>;
   createCategory: (draft: CategoryDraft) => Promise<string>; updateCategory: (id: string, draft: CategoryDraft) => Promise<void>;
   deleteCategory: (id: string) => Promise<void>; restoreCategory: (id: string) => Promise<void>;
   createAccount: (draft: AccountDraft) => Promise<string>; updateAccount: (id: string, draft: AccountDraft) => Promise<void>; deleteAccount: (id: string) => Promise<void>;
@@ -84,12 +85,13 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const value: FinanceContextValue = {
     data, ...summary, status, error, refresh,
     createTransaction: async draft => (await mutate("createTransaction",draft)).id,
-    updateTransaction: async (id,draft) => { await mutate("updateTransaction",draft,id); },
-    deleteTransaction: async id => { await mutate("deleteTransaction",{},id); },
+    updateTransaction: async (id,draft) => { await mutate(data.transactions.find(transaction => transaction.id === id)?.debtActivity === "borrow" ? "updateBorrowDebt" : "updateTransaction",draft,id); },
+    deleteTransaction: async id => { await mutate(data.transactions.find(transaction => transaction.id === id)?.debtActivity === "borrow" ? "deleteBorrowDebt" : "deleteTransaction",{},id); },
     createDebt: async draft => (await mutate("createDebt",draft)).id,
     updateDebt: async (id,draft) => { await mutate("updateDebt",draft,id); },
     deleteDebt: async id => { await mutate("deleteDebt",{},id); },
     payDebt: async draft => await mutate("payDebt",draft) as DebtPaymentResult,
+    borrowDebt: async (draft,id) => (await mutate(id ? "updateBorrowDebt" : "borrowDebt",draft,id)).id,
     createCategory: async draft => (await mutate("createCategory",draft)).id,
     updateCategory: async (id,draft) => { await mutate("updateCategory",draft,id); },
     deleteCategory: async id => { await mutate("deleteCategory",{},id); },

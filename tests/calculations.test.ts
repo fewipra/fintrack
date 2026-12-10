@@ -110,6 +110,18 @@ test("investment proceeds restore the period cash flow without reducing spending
   assert.equal(summary.investmentProceeds,600_000);
   assert.equal(summary.netChange,1_000_000);
 });
+test("borrowing increases cash flow without becoming income or debt spending", () => {
+  const data=cloneInitialFinanceData();
+  data.debts=[{id:"loan",accountId:"loan-account",providerName:"Loan",type:"personal_loan"}];
+  data.accounts.push({id:"loan-account",name:"Loan",type:"liability",subtype:"personal_loan",openingBalance:0,icon:"bank-card",color:"rose"});
+  data.transactions=[{id:"borrow",type:"transfer",debtId:"loan",debtActivity:"borrow",amount:500_000,date:"2026-11-10",sourceAccountId:"loan-account",destinationAccountId:"main",accountLabel:"Loan → Main",entries:[{accountId:"loan-account",signedAmount:500_000},{accountId:"main",signedAmount:500_000}]}];
+  const summary=getPeriodSummary(data,{startDate:"2026-11-01",endDate:"2026-11-30",label:"November"});
+  assert.equal(summary.incomeTotal,0);
+  assert.equal(summary.debtPayments,0);
+  assert.equal(summary.spendingTotal,0);
+  assert.equal(summary.borrowingProceeds,500_000);
+  assert.equal(summary.netChange,500_000);
+});
 test("local posting rejects an asset outflow larger than its balance", () => {
   const data=cloneInitialFinanceData();
   data.accounts[0].openingBalance=100_000;
