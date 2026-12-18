@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useAuth } from "@/lib/auth";
 import { getAccountBalances, getBudgetSummaries, getContractExitProjection, getDashboardSummary, getDebtDashboardSummary, getExitPlanProjection, getPeriodSummary, getTransactions } from "@/lib/finance/calculations";
 import { SupabaseFinanceRepository } from "@/lib/finance/supabase-repository";
-import type { AccountDraft, BorrowDebtDraft, DebtScheduleDraft, CategoryDraft, ContractExitPlanDraft, CreateDebtDraft, DebtPaymentDraft, DebtPaymentResult, ExitPlanDraft, FinanceData, FinancialPlanCycleOverrideDraft, FinancialPlanDraft, OnboardingState, PeriodRange, PeriodSummary, PersonalAssetDraft, TransactionDraft, UpdateDebtDraft } from "@/lib/finance/types";
+import type { AccountDraft, BorrowDebtDraft, DebtScheduleDraft, CategoryDraft, ContractExitPlanDraft, ContractExitSavingOverrideDraft, CreateDebtDraft, DebtPaymentDraft, DebtPaymentResult, ExitPlanDraft, FinanceData, FinancialPlanCycleOverrideDraft, FinancialPlanDraft, OnboardingState, PeriodRange, PeriodSummary, PersonalAssetDraft, TransactionDraft, UpdateDebtDraft } from "@/lib/finance/types";
 
 const emptyData: FinanceData = {
   accounts: [], categories: [], debts: [], transactions: [], personalAssets: [], budgets: [], budgetReallocations: [],
@@ -26,6 +26,7 @@ type FinanceContextValue = {
   createPersonalAsset: (draft: PersonalAssetDraft) => Promise<string>; updatePersonalAsset: (id: string, draft: PersonalAssetDraft) => Promise<void>; deletePersonalAsset: (id: string) => Promise<void>; disposePersonalAsset: (id: string) => Promise<void>;
   saveExitPlan: (draft: ExitPlanDraft) => Promise<void>;
   saveContractExitPlan: (draft: ContractExitPlanDraft) => Promise<void>;
+  setContractExitSavingOverride: (draft: ContractExitSavingOverrideDraft) => Promise<void>;
   replaceDebtSchedule: (draft: DebtScheduleDraft) => Promise<void>;
   saveFinancialPlan: (draft: FinancialPlanDraft) => Promise<void>;
   setFinancialPlanCycleOverride: (draft: FinancialPlanCycleOverrideDraft) => Promise<void>;
@@ -105,6 +106,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     disposePersonalAsset: async id => { await mutate("disposePersonalAsset",{},id); },
     saveExitPlan: async draft => { await mutate("saveExitPlan",draft); },
     saveContractExitPlan: async draft => { await mutate("saveContractExitPlan",draft); },
+    setContractExitSavingOverride: async draft => { await mutate("setContractExitSavingOverride",draft); },
     replaceDebtSchedule: async draft => { await mutate("replaceDebtSchedule",draft); },
     saveFinancialPlan: async draft => { await mutate("saveFinancialPlan",draft); },
     setFinancialPlanCycleOverride: async draft => { await mutate("setFinancialPlanCycleOverride",draft); },

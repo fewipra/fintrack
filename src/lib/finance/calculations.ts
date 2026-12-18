@@ -346,6 +346,7 @@ export function getContractExitProjection(data: FinanceData): ContractExitProjec
   const debtState = new Map(data.debts.map((debt) => [debt.id, Math.max(0, balances.find((account) => account.id === debt.accountId)?.currentBalance ?? 0)]));
   const schedules = new Map(data.debts.map(debt => [debt.id, getDebtSchedule(data, debt.id, debtState.get(debt.id) ?? 0, lastMonth)]));
   const salaryCategoryIds = new Set(data.categories.filter((category) => category.type === "income" && category.name.trim().toLocaleLowerCase() === "salary").map((category) => category.id));
+  const savingOverrides = new Map((plan.savingOverrides ?? []).map((override) => [override.cycleStartDate, override.amount]));
   let savingsBalance = savingsNow;
   let bpjsBalance = plan.bpjsOpeningBalance;
   return months.map((month, index) => {
@@ -366,8 +367,11 @@ export function getContractExitProjection(data: FinanceData): ContractExitProjec
       debtBreakdown.push({ debtId: debt.id, name: debt.providerName, payment, outstanding: afterPayment });
     }
     const isCurrent = index === 0;
-    // Existing Savings is already live, so only future cycles add the expected saving.
-    const savingContribution = isCurrent ? 0 : plan.expectedSaving;
+    const hasSavingOverride = savingOverrides.has(range.startDate);
+    // Exit Plan is deliberately a manual what-if: even the current cycle can
+    // receive a target for Savings that has not yet been transferred.
+    const savingTarget = savingOverrides.get(range.startDate) ?? plan.expectedSaving;
+    const savingContribution = savingTarget;
     savingsBalance += savingContribution;
     bpjsBalance += plan.bpjsContribution;
     const salary = actualSalary > 0 ? actualSalary : plan.expectedSalary;
@@ -375,8 +379,8 @@ export function getContractExitProjection(data: FinanceData): ContractExitProjec
     return {
       cycleStartDate: range.startDate, endDate: range.endDate, label: range.label,
       status: isCurrent ? "actual" : "projected", salary, salarySource: actualSalary > 0 ? "actual" : "expected",
-      spendingAllowance: Math.max(0, salary - plan.expectedSaving - debtPayment), savingsBalance,
-      savingsContribution: savingContribution, bpjsBalance, debtPayment, debtOutstanding, debtBreakdown,
+      spendingAllowance: Math.max(0, salary - savingTarget - debtPayment), savingsBalance,
+      savingTarget, savingTargetSource: hasSavingOverride ? "override" : "default", savingsContribution: savingContribution, bpjsBalance, debtPayment, debtOutstanding, debtBreakdown,
       exitBalance: savingsBalance + bpjsBalance + salary - debtOutstanding,
     };
   });

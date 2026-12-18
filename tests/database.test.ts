@@ -35,6 +35,8 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
     (await db.query<{value: {result: {id: string}; data: FinanceData}}>("select public.fintrack_financial_plan_mutate($1,$2,$3,$4) value",[action,id,JSON.stringify(draft),request])).rows[0].value;
   const mutateBorrow = async (action: string, draft: unknown = {}, id: string | null = null, request: string = randomUUID()) =>
     (await db.query<{value: {result: {id: string}; data: FinanceData}}>("select public.fintrack_borrow_mutate($1,$2,$3,$4) value",[action,id,JSON.stringify(draft),request])).rows[0].value;
+  const mutateContractExit = async (action: string, draft: unknown = {}, id: string | null = null, request: string = randomUUID()) =>
+    (await db.query<{value: {result: {id: string}; data: FinanceData}}>("select public.fintrack_contract_exit_mutate($1,$2,$3,$4) value",[action,id,JSON.stringify(draft),request])).rows[0].value;
   const legacyUser = randomUUID(), legacySession = randomUUID();
   const annualMigration = "202611280001_annual_plans_debt_schedule.sql";
   for (const migration of (await readdir(migrationDirectory)).filter(file => file.endsWith(".sql")).sort()) {
@@ -114,6 +116,23 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
     const completed=(await db.query<{value:{onboardingStep:number;onboardingCompleted:boolean}}>("select public.complete_fintrack_onboarding() value")).rows[0].value;
     assert.equal(completed.onboardingStep,5);
     assert.equal(completed.onboardingCompleted,true);
+  });
+  await t.test("Contract Exit Plan saving overrides are user-owned, retry-safe, and removed at the default", async () => {
+    await mutate("updateFinanceSettings", { cycleMode:"pay_cycle", payday:25 });
+    const plan = { contractEndDate:"2027-02-10", expectedSalary:8_000_000, expectedSaving:1_000_000, bpjsOpeningBalance:0, bpjsContribution:0 };
+    await mutateContractExit("saveContractExitPlan", plan);
+    const cycleStartDate = regularCycleStart((await workspace()).settings, "2026-12");
+    const request = randomUUID();
+    const adjusted = await mutateContractExit("setContractExitSavingOverride", { cycleStartDate, amount:500_000 }, null, request);
+    assert.deepEqual(adjusted.data.contractExitPlan?.savingOverrides, [{ cycleStartDate, amount:500_000 }]);
+    const retry = await mutateContractExit("setContractExitSavingOverride", { cycleStartDate, amount:500_000 }, null, request);
+    assert.deepEqual(retry.data.contractExitPlan?.savingOverrides, [{ cycleStartDate, amount:500_000 }]);
+    const reset = await mutateContractExit("setContractExitSavingOverride", { cycleStartDate, amount:1_000_000 });
+    assert.deepEqual(reset.data.contractExitPlan?.savingOverrides, []);
+    await login(other, otherSession);
+    await db.query("select public.bootstrap_fintrack('Asia/Makassar')");
+    assert.equal((await workspace()).contractExitPlan, null);
+    await login();
   });
   await t.test("income, expense, transfer, investment and retry", async () => {
     const request = randomUUID();
@@ -302,6 +321,7 @@ test("PostgreSQL migration: sessions, RLS, atomic ledger and onboarding", async 
     const comparable = (data: FinanceData) => {
       const copy = structuredClone(data);
       delete copy.debtScheduleReviewIds;
+      if (copy.contractExitPlan) delete copy.contractExitPlan.savingOverrides;
       for (const transaction of copy.transactions) delete transaction.debtActivity;
       return copy;
     };

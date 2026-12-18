@@ -179,8 +179,12 @@ export type ContractExitPlan = {
   expectedSaving: number;
   bpjsOpeningBalance: number;
   bpjsContribution: number;
+  /** Explicit per-cycle planning values; real Savings transfers never change these. */
+  savingOverrides?: ContractExitSavingOverride[];
 };
-export type ContractExitPlanDraft = ContractExitPlan;
+export type ContractExitSavingOverride = { cycleStartDate: string; amount: number };
+export type ContractExitSavingOverrideDraft = ContractExitSavingOverride;
+export type ContractExitPlanDraft = Omit<ContractExitPlan, "savingOverrides">;
 export type DebtScheduleDraft = {
   debtId: string; startMonth: string; expectedBalance: number;
   previous: DebtPaymentPlan[]; amounts: number[];
@@ -223,6 +227,9 @@ export type ContractExitProjectionCycle = {
   salarySource: "actual" | "expected";
   spendingAllowance: number;
   savingsBalance: number;
+  /** The planned Savings amount used for this scenario's cycle. */
+  savingTarget: number;
+  savingTargetSource: "default" | "override";
   savingsContribution: number;
   bpjsBalance: number;
   debtPayment: number;

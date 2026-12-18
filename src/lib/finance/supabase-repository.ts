@@ -15,6 +15,7 @@ const mutationEndpoints: Record<string, string> = {
   setFinancialPlanCycleOverride: "fintrack_annual_plan_mutate",
   setCycleStart: "fintrack_financial_plan_mutate",
   saveContractExitPlan: "fintrack_contract_exit_mutate",
+  setContractExitSavingOverride: "fintrack_contract_exit_mutate",
   setFinancialAccountGroup: "fintrack_contract_exit_mutate",
   replaceDebtSchedule: "replace_debt_schedule",
   borrowDebt: "fintrack_borrow_mutate",
@@ -61,5 +62,9 @@ export class SupabaseFinanceRepository {
 // the new RPC and correctly return the server error until migration is present.
 function normalizeFinanceData(value: unknown): FinanceData {
   const data = value as FinanceData;
-  return { ...data, personalAssets: data.personalAssets ?? [], debtPaymentPlans: data.debtPaymentPlans ?? [], debtScheduleReviewIds: data.debtScheduleReviewIds ?? [], financialPlan: data.financialPlan ?? undefined };
+  return {
+    ...data,
+    personalAssets: data.personalAssets ?? [], debtPaymentPlans: data.debtPaymentPlans ?? [], debtScheduleReviewIds: data.debtScheduleReviewIds ?? [], financialPlan: data.financialPlan ?? undefined,
+    contractExitPlan: data.contractExitPlan ? { ...data.contractExitPlan, savingOverrides: data.contractExitPlan.savingOverrides ?? [] } : undefined,
+  };
 }

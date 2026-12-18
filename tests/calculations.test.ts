@@ -180,7 +180,7 @@ test("personal assets split liquid/non-liquid Insights and only cover Exit Plan 
   assert.equal(projection.liquidationCoverage,11_000_000);
   assert.equal(projection.potentialPosition,13_000_000);
 });
-test("Contract Exit Plan keeps the expected saving target for future cycles and uses only Savings", () => {
+test("Contract Exit Plan projects the saving target for every scenario and uses only Savings", () => {
   const data=cloneInitialFinanceData();
   data.referenceDate="2026-11-09";
   data.settings={cycleMode:"pay_cycle",payday:25,isConfigured:true};
@@ -196,11 +196,26 @@ test("Contract Exit Plan keeps the expected saving target for future cycles and 
   ];
   const projection=getContractExitProjection(data);
   assert.equal(projection.length,3);
-  assert.equal(projection[0].savingsBalance,5_000_000);
-  assert.equal(projection[1].savingsBalance,6_000_000);
-  assert.equal(projection[2].savingsBalance,7_000_000);
+  assert.equal(projection[0].savingsBalance,6_000_000);
+  assert.equal(projection[1].savingsBalance,7_000_000);
+  assert.equal(projection[2].savingsBalance,8_000_000);
+  assert.deepEqual(projection.map(item => [item.savingTarget,item.savingTargetSource]),[[1_000_000,"default"],[1_000_000,"default"],[1_000_000,"default"]]);
   assert.equal(projection[0].spendingAllowance,6_700_000);
-  assert.equal(projection[2].exitBalance,15_700_000);
+  assert.equal(projection[2].exitBalance,16_700_000);
+});
+test("Contract Exit Plan applies a manual saving target only to its selected cycle", () => {
+  const data=cloneInitialFinanceData();
+  data.referenceDate="2026-11-09";
+  data.settings={cycleMode:"pay_cycle",payday:25,isConfigured:true};
+  data.accounts[0].financialGroup="cash_daily";
+  data.accounts.push({id:"savings",name:"Emergency Savings",type:"asset",subtype:"savings",financialGroup:"savings",openingBalance:5_000_000,icon:"wallet",color:"emerald"});
+  data.contractExitPlan={contractEndDate:"2026-12-07",expectedSalary:8_000_000,expectedSaving:1_000_000,bpjsOpeningBalance:0,bpjsContribution:0,savingOverrides:[{cycleStartDate:"2026-11-25",amount:500_000}]};
+  const projection=getContractExitProjection(data);
+  assert.deepEqual(projection.map(item => [item.cycleStartDate,item.savingTarget,item.savingTargetSource,item.savingsBalance]),[
+    ["2026-10-23",1_000_000,"default",6_000_000],
+    ["2026-11-25",500_000,"override",6_500_000],
+    ["2026-12-25",1_000_000,"default",7_500_000],
+  ]);
 });
 test("Contract Exit Plan counts a debt paid off in the current cycle once, then omits it later", () => {
   const data=cloneInitialFinanceData();
