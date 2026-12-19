@@ -52,10 +52,95 @@ export function ExitPlanView() {
 }
 
 function ProjectionDetail({ item, defaultSavingTarget, onClose, onSaveSavingsTarget }: { item: ContractExitProjectionCycle; defaultSavingTarget: number; onClose: () => void; onSaveSavingsTarget: (draft: ContractExitSavingOverrideDraft) => Promise<void> }) {
-  const [editing, setEditing] = useState(false); const [amount, setAmount] = useState(money(item.savingTarget)); const [saving, setSaving] = useState(false); const [error, setError] = useState("");
-  async function saveTarget(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (!editing) return; setSaving(true); setError(""); try { await onSaveSavingsTarget({ cycleStartDate:item.cycleStartDate, amount:Number(digits(amount)) }); setEditing(false); } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not save Savings target."); } finally { setSaving(false); } }
-  function cancelEdit() { setAmount(money(item.savingTarget)); setError(""); setEditing(false); }
-  return <ResponsiveDialog title={`Exit scenario · ${item.label}`} onClose={onClose} onSubmit={saveTarget} pending={saving} footer={editing ? <><button type="button" onClick={cancelEdit} className="min-h-11 rounded-xl px-4 text-sm font-bold text-slate-600">Cancel</button><button type="submit" className={primaryButton}>Save target</button></> : <button type="button" onClick={onClose} className={`${primaryButton} col-span-2`}>Done</button>}><p className="text-sm leading-6 text-slate-500">If employment ends in this cycle, FinTrack counts one final salary and settles the remaining planned debt.</p><div className="rounded-2xl bg-emerald-50 p-4 dark:bg-emerald-950/50"><p className="text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-100">Exit Balance</p><p className={`mt-1 text-2xl font-extrabold tabular-nums ${item.exitBalance >= 0 ? "text-emerald-700" : "text-rose-600"}`}>{formatIdr(item.exitBalance)}</p></div><div className="divide-y divide-slate-100 rounded-2xl border border-slate-100 px-4"><Line label={`Salary (${item.salarySource})`} value={item.salary} /><Line label="Savings target" value={item.savingTarget} /><Line label="Savings balance" value={item.savingsBalance} /><Line label="BPJS TK balance" value={item.bpjsBalance} /><Line label="Debt payment this cycle" value={-item.debtPayment} /><Line label="Debt outstanding after payment" value={-item.debtOutstanding} /><Line label="Spending allowance" value={item.spendingAllowance} /></div>{editing ? <section className="rounded-2xl border border-emerald-100 bg-emerald-50/50 p-4"><p className="text-sm font-extrabold text-slate-900">Edit savings target</p><p className="mt-1 text-xs leading-5 text-slate-600">Manual projection only. Real Savings transfers do not change this target automatically.</p><div className="mt-3"><MoneyField label="Savings target for this cycle" value={amount} onChange={setAmount} /></div><div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white px-3 py-2 text-xs text-slate-600"><span>Default target: <strong>{formatIdr(defaultSavingTarget)}</strong></span>{item.savingTargetSource === "override" && <button type="button" onClick={() => setAmount(money(defaultSavingTarget))} className="inline-flex min-h-9 items-center gap-1 font-extrabold text-emerald-700"><RotateCcw size={15} />Use default</button>}</div>{error && <p role="alert" className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{error}</p>}</section> : <button type="button" onClick={() => setEditing(true)} className="inline-flex min-h-11 items-center gap-2 self-start rounded-xl border border-emerald-200 px-3 text-sm font-extrabold text-emerald-700 hover:bg-emerald-50"><PencilLine size={16} />Edit savings target</button>}{item.debtBreakdown.length > 0 && <section className="rounded-2xl border border-rose-100 bg-rose-50/50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-rose-700">Debt breakdown after this cycle</p><div className="mt-2 divide-y divide-rose-100">{item.debtBreakdown.map((debt) => <div key={debt.debtId} className="flex min-w-0 items-center justify-between gap-3 py-2.5 text-sm"><span className="min-w-0 break-words font-semibold text-slate-700">{debt.name}</span><span className="shrink-0 text-right"><span className="block text-xs text-slate-500">Paid {formatIdr(debt.payment)}</span><span className="block font-extrabold tabular-nums text-rose-600">{formatIdr(debt.outstanding)}</span></span></div>)}</div></section>}<p className="text-xs leading-5 text-slate-500">Formula: Savings balance + BPJS TK + final salary − remaining debt.</p></ResponsiveDialog>;
+  const [editing, setEditing] = useState(false);
+  const [amount, setAmount] = useState(money(item.savingTarget));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  function startEdit() {
+    setAmount(money(item.savingTarget));
+    setError("");
+    setEditing(true);
+  }
+
+  async function saveTarget(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing) return;
+
+    setSaving(true);
+    setError("");
+
+    try {
+      await onSaveSavingsTarget({
+        cycleStartDate: item.cycleStartDate,
+        amount: Number(digits(amount)),
+      });
+      setEditing(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save Savings target.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function cancelEdit() {
+    setAmount(money(item.savingTarget));
+    setError("");
+    setEditing(false);
+  }
+
+  return <ResponsiveDialog
+    title={`Exit scenario · ${item.label}`}
+    onClose={onClose}
+    onSubmit={saveTarget}
+    pending={saving}
+    footer={editing ? <>
+      <button type="button" onClick={cancelEdit} className="min-h-11 rounded-xl px-4 text-sm font-bold text-slate-600">Cancel</button>
+      <button type="submit" className={primaryButton}>Save target</button>
+    </> : <button type="button" onClick={onClose} className={`${primaryButton} col-span-2`}>Done</button>}
+  >
+    <p className="text-sm leading-6 text-slate-500">If employment ends in this cycle, FinTrack counts one final salary and settles the remaining planned debt.</p>
+    <div className="rounded-2xl bg-emerald-50 p-4 dark:bg-emerald-950/50">
+      <p className="text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-100">Exit Balance</p>
+      <p className={`mt-1 text-2xl font-extrabold tabular-nums ${item.exitBalance >= 0 ? "text-emerald-700" : "text-rose-600"}`}>{formatIdr(item.exitBalance)}</p>
+    </div>
+    <div className="divide-y divide-slate-100 rounded-2xl border border-slate-100 px-4">
+      <Line label={`Salary (${item.salarySource})`} value={item.salary} />
+      <div className="py-3 text-sm">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <span className="min-w-0 text-slate-600">Savings target</span>
+          {editing ? <input
+            aria-label="Savings target for this cycle"
+            autoFocus
+            inputMode="numeric"
+            value={formatInput(amount)}
+            onChange={(event) => setAmount(formatInput(event.target.value))}
+            placeholder="0"
+            className="min-h-11 w-40 max-w-full rounded-xl border border-emerald-300 bg-white px-3 text-right text-base font-extrabold tabular-nums text-slate-900 outline-none ring-0 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
+          /> : <span className="flex shrink-0 items-center gap-1.5 font-extrabold tabular-nums text-slate-900">
+            {formatIdr(item.savingTarget)}
+            <button type="button" onClick={startEdit} className="grid h-9 w-9 place-items-center rounded-lg text-emerald-700 hover:bg-emerald-50" aria-label="Edit savings target">
+              <PencilLine size={16} />
+            </button>
+          </span>}
+        </div>
+        <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs leading-5 text-slate-500">
+          <span className="min-w-0">Manual projection · default {formatIdr(defaultSavingTarget)}</span>
+          {editing ? <button type="button" onClick={() => setAmount(money(defaultSavingTarget))} className="inline-flex min-h-9 shrink-0 items-center gap-1 font-extrabold text-emerald-700 hover:text-emerald-800">
+            <RotateCcw size={14} />Use default
+          </button> : <span className={`rounded-full px-2 py-0.5 font-bold ${item.savingTargetSource === "override" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-500"}`}>{item.savingTargetSource === "override" ? "Adjusted" : "Default"}</span>}
+        </div>
+        {error && <p role="alert" className="mt-2 rounded-xl bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-700">{error}</p>}
+      </div>
+      <Line label="Savings balance" value={item.savingsBalance} />
+      <Line label="BPJS TK balance" value={item.bpjsBalance} />
+      <Line label="Debt payment this cycle" value={-item.debtPayment} />
+      <Line label="Debt outstanding after payment" value={-item.debtOutstanding} />
+      <Line label="Spending allowance" value={item.spendingAllowance} />
+    </div>
+    {item.debtBreakdown.length > 0 && <section className="rounded-2xl border border-rose-100 bg-rose-50/50 p-4"><p className="text-xs font-bold uppercase tracking-wide text-rose-700">Debt breakdown after this cycle</p><div className="mt-2 divide-y divide-rose-100">{item.debtBreakdown.map((debt) => <div key={debt.debtId} className="flex min-w-0 items-center justify-between gap-3 py-2.5 text-sm"><span className="min-w-0 break-words font-semibold text-slate-700">{debt.name}</span><span className="shrink-0 text-right"><span className="block text-xs text-slate-500">Paid {formatIdr(debt.payment)}</span><span className="block font-extrabold tabular-nums text-rose-600">{formatIdr(debt.outstanding)}</span></span></div>)}</div></section>}
+    <p className="text-xs leading-5 text-slate-500">Formula: Savings balance + BPJS TK + final salary − remaining debt.</p>
+  </ResponsiveDialog>;
 }
 function Line({ label, value }: { label: string; value: number }) { return <div className="flex items-center justify-between gap-4 py-3 text-sm"><span className="text-slate-600">{label}</span><span className={`shrink-0 font-extrabold tabular-nums ${value < 0 ? "text-rose-600" : "text-slate-900"}`}>{formatIdr(value)}</span></div>; }
 function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="block min-w-0 text-sm font-bold text-slate-700">{label}<span className="mt-2 block [&_input]:min-h-11 [&_input]:w-full [&_input]:rounded-xl [&_input]:border [&_input]:border-slate-200 [&_input]:bg-white [&_input]:px-3 [&_input]:text-base">{children}</span></label>; }
