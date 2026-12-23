@@ -211,6 +211,10 @@ export type FinancialPlanCycleSummary = {
   actualIncome: number;
   income: number;
   incomeSource: "expected" | "actual";
+  /** Actual loan proceeds posted during this financial cycle. */
+  borrowedFunds: number;
+  /** Income plus Borrowed funds available for this cycle's planned outgoings. */
+  availableFunds: number;
   bills: Array<{ item: FinancialPlanItem; amount: number; isOverridden: boolean }>;
   billTotal: number;
   debtPayments: Array<{ debt: Debt; plannedAmount: number; actualAmount: number; unpaidAmount: number; amount: number; source: "planned" | "actual" }>;

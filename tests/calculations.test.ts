@@ -1,7 +1,7 @@
 import { getWeeklyExpenses } from "../src/lib/finance/weeks";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cloneInitialFinanceData, getDailyExpenses, getDebtSchedule, getContractExitProjection, getCycleNavigation, getExitPlanProjection, getFinancialPlanCycleSummaries, getFinancialPeriod, getSuggestedDebtPayment, getPeriodSummary } from "../src/lib/finance/calculations";
+import { cloneInitialFinanceData, getDailyExpenses, getDebtDashboardSummary, getDebtSchedule, getContractExitProjection, getCycleNavigation, getExitPlanProjection, getFinancialPlanCycleSummaries, getFinancialPeriod, getSuggestedDebtPayment, getPeriodSummary } from "../src/lib/finance/calculations";
 import { createRequestId } from "../src/lib/id";
 import { formatIdr } from "../src/lib/finance/format";
 import { postTransaction, TransactionValidationError } from "../src/lib/finance/posting";
@@ -123,6 +123,26 @@ test("borrowing increases cash flow without becoming income or debt spending", (
   assert.equal(summary.spendingTotal,0);
   assert.equal(summary.borrowingProceeds,500_000);
   assert.equal(summary.netChange,500_000);
+});
+test("Financial Plan uses Borrow as additional funds without marking it as a debt payment", () => {
+  const data=cloneInitialFinanceData();
+  data.referenceDate="2026-11-09";
+  data.settings={cycleMode:"pay_cycle",payday:25,isConfigured:true};
+  data.financialPlan={startCycleDate:"2026-10-25",endCycleDate:"2026-12-25",incomeCategoryId:"salary",expectedIncome:1_000_000,items:[{id:"rent",name:"Rent",amount:800_000,sortOrder:0}],cycleOverrides:[]};
+  data.debts=[{id:"loan",accountId:"loan-account",providerName:"Loan",type:"personal_loan"}];
+  data.accounts.push({id:"loan-account",name:"Loan",type:"liability",subtype:"personal_loan",openingBalance:100_000,icon:"bank-card",color:"rose"});
+  data.debtPaymentPlans=[{debtId:"loan",cycleStartDate:"2026-10-25",amount:100_000}];
+  data.transactions=[{id:"borrow",type:"transfer",debtId:"loan",debtActivity:"borrow",amount:500_000,date:"2026-11-10",sourceAccountId:"loan-account",destinationAccountId:"main",accountLabel:"Loan → Main",entries:[{accountId:"loan-account",signedAmount:500_000},{accountId:"main",signedAmount:500_000}]}];
+
+  const cycle=getFinancialPlanCycleSummaries(data,2026).find((item) => item.range.startDate === "2026-10-23")!;
+  assert.equal(cycle.actualIncome,0);
+  assert.equal(cycle.income,1_000_000);
+  assert.equal(cycle.borrowedFunds,500_000);
+  assert.equal(cycle.availableFunds,1_500_000);
+  assert.equal(cycle.debtPayments[0]?.actualAmount,0);
+  assert.equal(cycle.debtPayments[0]?.unpaidAmount,100_000);
+  assert.equal(cycle.remaining,600_000);
+  assert.equal(getDebtDashboardSummary(data).paidThisCycle,0);
 });
 test("report snapshot shares period totals and balances with the financial calculations", () => {
   const data=cloneInitialFinanceData();

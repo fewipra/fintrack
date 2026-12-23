@@ -230,7 +230,7 @@ export function getDebtSchedule(data: FinanceData, debtId: string, balance: numb
     if (row.debtId === debtId) targets.set(planStartMonth(data.settings, row.cycleStartDate), row.amount);
   }
   for (const tx of data.transactions) {
-    if (tx.debtId !== debtId || tx.type !== "transfer") continue;
+    if (tx.debtId !== debtId || tx.type !== "transfer" || tx.debtActivity === "borrow") continue;
     const month = getFinancialPeriod(data.settings, tx.date).month;
     paid.set(month, (paid.get(month) ?? 0) + tx.amount);
   }
@@ -321,7 +321,9 @@ export function getFinancialPlanCycleSummaries(data: FinanceData, year = Number(
     const billTotal = bills.reduce((sum, item) => sum + item.amount, 0);
     const debtTotal = debtPayments.reduce((sum, item) => sum + item.amount, 0);
     const income = actualIncome > 0 ? actualIncome : expectedIncome;
-    return { storageKey, range, expectedIncome, actualIncome, income, incomeSource: actualIncome > 0 ? "actual" : "expected", bills, billTotal, debtPayments, debtTotal, outgoingTotal: billTotal + debtTotal, remaining: income - billTotal - debtTotal };
+    const borrowedFunds = data.transactions.filter((transaction) => transaction.type === "transfer" && transaction.debtActivity === "borrow" && isDateInRange(transaction.date, range)).reduce((sum, transaction) => sum + transaction.amount, 0);
+    const availableFunds = income + borrowedFunds;
+    return { storageKey, range, expectedIncome, actualIncome, income, incomeSource: actualIncome > 0 ? "actual" : "expected", borrowedFunds, availableFunds, bills, billTotal, debtPayments, debtTotal, outgoingTotal: billTotal + debtTotal, remaining: availableFunds - billTotal - debtTotal };
   });
 }
 
@@ -398,7 +400,7 @@ export function getDebtGroupSummaries(data: FinanceData): DebtGroupSummary[] {
 export function getDebtDashboardSummary(data: FinanceData): DebtDashboardSummary {
   const balances = getAccountBalances(data);
   const active = data.debts.map((debt) => ({ debt, outstanding: balances.find((account) => account.id === debt.accountId)?.currentBalance ?? 0 })).filter((item) => item.outstanding > 0);
-  const payments = data.transactions.filter((transaction) => transaction.type === "transfer" && Boolean(transaction.debtId));
+  const payments = data.transactions.filter((transaction) => transaction.type === "transfer" && Boolean(transaction.debtId) && transaction.debtActivity !== "borrow");
   const totalOutstanding = active.reduce((total, item) => total + item.outstanding, 0);
   const totalPaid = payments.reduce((total, transaction) => total + transaction.amount, 0);
   const cycle = getFinancialPeriod(data.settings, data.referenceDate);
